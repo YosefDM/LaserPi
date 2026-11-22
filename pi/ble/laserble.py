@@ -27,6 +27,8 @@ TX = "7e2a0003-5a1e-4c3b-9f1a-6c6173657270"   # Pi -> tablet (notify)
 NAME = "LaserPi"
 API = "http://127.0.0.1"
 NOTIFY_CHUNK = 19          # safe with the smallest Bluetooth packet size
+MAX_MESSAGE = 4 * 1024 * 1024  # biggest compressed request accepted (a design upload)
+API_TIMEOUT = 70           # longer than the slowest app request (upload: up to ~50s), shorter than the page's 90s
 ALLOWED = {
     ("GET", "/api/status"), ("POST", "/api/upload"), ("POST", "/api/outline"),
     ("POST", "/api/start"), ("POST", "/api/stop"), ("POST", "/api/home"),
@@ -55,7 +57,7 @@ def call_api(req):
         headers["Content-Type"] = "application/json"
     r = urllib.request.Request(API + path, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(r, timeout=60) as resp:
+        with urllib.request.urlopen(r, timeout=API_TIMEOUT) as resp:
             return resp.status, json.loads(resp.read() or b"{}")
     except urllib.error.HTTPError as e:
         try:
@@ -100,20 +102,27 @@ class Bridge:
         if flag & 0x02:
             self.buf = bytearray()
         self.buf += data
+        if len(self.buf) > MAX_MESSAGE:  # a sender that never finishes: drop it instead of filling memory
+            self.buf = bytearray()
+            asyncio.ensure_future(self.send(json.dumps({"id": None, "status": 413, "body": {
+                "error": "That file is too big to send over Bluetooth."}}).encode()), loop=self.loop)
+            return
         if not flag & 0x01:
             msg, self.buf = bytes(self.buf), bytearray()
             asyncio.ensure_future(self.handle(msg), loop=self.loop)
 
     async def handle(self, raw):
         async with self.busy:
+            req_id = None
             try:
                 req = json.loads(gzip.decompress(raw))
             except Exception:
                 status, body = 400, {"error": "Message got garbled over Bluetooth. Try again."}
             else:
+                req_id = req.get("id")  # echoed back so the page never mixes up answers
                 status, body = await self.loop.run_in_executor(None, call_api, req)
                 log.info("%s %s -> %s", req.get("method"), req.get("path"), status)
-            await self.send(json.dumps({"status": status, "body": body}).encode())
+            await self.send(json.dumps({"id": req_id, "status": status, "body": body}).encode())
 
     async def send(self, payload):
         tx = self.server.get_characteristic(TX)

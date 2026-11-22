@@ -7,6 +7,7 @@ MeerK40t runs as a separate background service with its console server on
 import configparser
 import glob
 import json
+import math
 import os
 import re
 import socket
@@ -32,6 +33,7 @@ LIMITS = {
 }
 
 app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 20 * 1024 * 1024  # 20 MB is far more than any design needs
 os.makedirs(JOB_DIR, exist_ok=True)
 
 
@@ -91,9 +93,17 @@ def mk_device():
 
 
 def practice_mode():
-    """True when MeerK40t pretends to send jobs (the laser never fires)."""
-    c, dev = mk_device()
-    return c.get(dev, "mock", fallback="False") == "True"
+    """True = practice (laser never fires), False = REAL, None = couldn't tell.
+    Only a positively-read 'mock = False' counts as REAL. None is treated as not safe to start."""
+    info = LAST_INFO[0]
+    if info is not None and isinstance(info.get("mock"), bool):
+        return info["mock"]  # live value from MeerK40t itself
+    try:
+        c, dev = mk_device()
+        v = c.get(dev, "mock") if c.has_section(dev) and c.has_option(dev, "mock") else None
+    except Exception:
+        v = None
+    return True if v == "True" else False if v == "False" else None
 
 
 LAST_INFO = [None]   # last good answer from the jobinfo plugin
@@ -173,10 +183,26 @@ def _prepare_and_burn():
     except OSError:
         if not START["cancel"]:
             START["error"] = "The Pi's laser software stopped while preparing the job."
+    except Exception as e:  # never let a job silently vanish
+        app.logger.exception("prepare failed")
+        if not START["cancel"]:
+            START["error"] = f"Something went wrong preparing the job ({type(e).__name__}). Try again."
+
+
+def _jobinfo_direct():
+    """jobinfo on its own connection (no waiting for the lock), or None."""
+    txt = _mk(("jobinfo",), 0.3, 3, "JOBINFO")
+    lines = [l for l in txt.splitlines() if "JOBINFO " in l]
+    try:
+        info = json.loads(lines[-1].split("JOBINFO ", 1)[1]) if lines else None
+    except ValueError:
+        return None
+    return info if info is not None and isinstance(info.get("jobs"), list) else None
 
 
 def stop_now():
-    """STOP never waits in line behind other work: it gets its own connection."""
+    """STOP never waits in line behind other work: it gets its own connection.
+    Returns True only once the Pi has confirmed nothing is left to laser."""
     if preparing():
         # Nothing is lasering yet. Restarting the laser software is the only sure way to
         # cancel a half-prepared job, so it can't start by itself a minute from now.
@@ -186,8 +212,15 @@ def stop_now():
         except OSError:
             pass
         subprocess.Popen(["sudo", "-n", "systemctl", "restart", "meerk40t"])
-        return
+        return True
     _mk(("estop",), 0.5, 5, None)
+    for _ in range(8):
+        time.sleep(0.3)
+        info = _jobinfo_direct()
+        if info is not None and not info["jobs"]:
+            LAST_INFO[0], LAST_BUSY[0] = info, False
+            return True
+    return False
 
 
 def preflight():
@@ -201,10 +234,23 @@ def preflight():
         problems.append("A job is already running. Wait for it to finish, or press STOP.")
     if not os.path.exists(JOB_FILE):
         problems.append("Upload a design first.")
-    if not practice_mode() and not laser_plugged_in():
+    mode = practice_mode()
+    if mode is None:
+        problems.append("The Pi couldn't tell if it's in Practice or REAL mode. Tap the mode button "
+                        "at the top to set it, then try again.")
+    elif not mode and not laser_plugged_in():
         problems.append("The laser isn't plugged in to the Pi. Plug in its USB cable, "
                         "or switch to Practice mode.")
     return problems
+
+
+def busy_reason():
+    """Why the laser can't take another command right now, or None."""
+    if preparing():
+        return "Wait: a job is being prepared. Press STOP to cancel it."
+    if job_running():
+        return "A job is running. Wait for it to finish, or press STOP."
+    return None
 
 
 def _job_running():
@@ -223,8 +269,8 @@ def _job_running():
 def laser_plugged_in():
     for d in glob.glob("/sys/bus/usb/devices/*"):
         try:
-            v = open(os.path.join(d, "idVendor")).read().strip()
-            p = open(os.path.join(d, "idProduct")).read().strip()
+            with open(os.path.join(d, "idVendor")) as fv, open(os.path.join(d, "idProduct")) as fp:
+                v, p = fv.read().strip(), fp.read().strip()
         except OSError:
             continue
         if v == "1a86" and p == "5512":
@@ -274,10 +320,15 @@ UNIT_MM = {"mm": 1, "cm": 10, "in": 25.4, "pt": 25.4 / 72, "pc": 25.4 / 6, "px":
 
 
 def svg_size_mm(svg_path):
+    """Design size in mm, or None if it can't be worked out (the page copes with None)."""
     try:
-        root = ET.parse(svg_path).getroot()
-    except ET.ParseError:
+        return _svg_size_mm(svg_path)
+    except (ValueError, ET.ParseError, OSError):
         return None
+
+
+def _svg_size_mm(svg_path):
+    root = ET.parse(svg_path).getroot()
     sizes = []
     for attr in ("width", "height"):
         v = root.get(attr)
@@ -315,10 +366,11 @@ def status():
         except OSError:
             alive = False
     prep = preparing()
+    mode = practice_mode()
     return jsonify(software=alive, laser=laser_plugged_in(), busy=busy or prep, job=job,
                    preparing=prep, prep_secs=round(time.time() - START["since"]) if prep else None,
                    start_error=START["error"],
-                   has_design=os.path.exists(JOB_FILE), practice=practice_mode())
+                   has_design=os.path.exists(JOB_FILE), practice=mode is not False, mode_known=mode is not None)
 
 
 @app.post("/api/mode")
@@ -327,10 +379,11 @@ def mode():
     want = bool((request.get_json(silent=True) or {}).get("practice"))
     if not mk_alive():
         return jsonify(error="The laser software is still starting. Try again in a minute."), 503
-    if job_running():
+    if busy_reason():
         return jsonify(error="Wait for the job to finish (or press STOP) before switching."), 409
     _, dev = mk_device()
     mk("usb_disconnect", f"set -p {dev} mock {want}", "flush", settle=0.8)
+    job_info(fresh=True)
     now = practice_mode()
     if now != want:
         return jsonify(error="Couldn't switch modes. Try again."), 500
@@ -344,13 +397,14 @@ def design():
 
 @app.post("/api/upload")
 def upload():
-    if preparing():
-        return jsonify(error="Wait: a job is being prepared. Press STOP to cancel it."), 409
+    reason = busy_reason()
+    if reason:
+        return jsonify(error=reason), 409
     f = request.files.get("file")
     if not f or not f.filename.lower().endswith(".svg"):
         return jsonify(error="Please choose an SVG file (it should end in .svg)."), 400
     f.save(JOB_FILE)
-    out = mk("element* delete", f"load {JOB_FILE}", settle=1.0, limit=60, until="File loaded")
+    out = mk("element* delete", f"load {JOB_FILE}", settle=1.0, limit=45, until="File loaded")
     if "File loaded" not in out:
         return jsonify(error="The laser software could not read this file. "
                              "Try exporting it again as a plain SVG."), 400
@@ -371,14 +425,28 @@ def apply_settings(settings):
         _apply_settings(settings)
 
 
+def clean_settings(settings):
+    """Only well-formed speed/passes entries from the page get through; anything odd is skipped."""
+    good = []
+    for s in settings if isinstance(settings, list) else []:
+        if not isinstance(s, dict):
+            continue
+        try:
+            i = int(s["index"])
+            lo, hi = LIMITS.get(s.get("kind"), (1, 100))
+            speed = float(s.get("speed", lo))
+            passes = int(s.get("passes", 1))
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not 0 <= i < 100 or not math.isfinite(speed):
+            continue
+        good.append((i, max(lo, min(hi, speed)), max(1, min(5, passes))))
+    return good
+
+
 def _apply_settings(settings):
     cmds = []
-    for s in settings or []:
-        kind = s.get("kind")
-        lo, hi = LIMITS.get(kind, (1, 100))
-        speed = max(lo, min(hi, float(s.get("speed", lo))))
-        passes = max(1, min(5, int(s.get("passes", 1))))
-        i = int(s["index"])
+    for i, speed, passes in clean_settings(settings):
         cmds += [f"operation{i} speed {speed}", f"operation{i} passes {passes}"]
     if cmds:
         _mk(cmds, 0.4, 15.0, None)
@@ -386,22 +454,31 @@ def _apply_settings(settings):
 
 @app.post("/api/outline")
 def outline():
-    if preparing():
-        return jsonify(error="Wait: a job is being prepared. Press STOP to cancel it."), 409
+    reason = busy_reason()
+    if reason:
+        return jsonify(error=reason), 409
     mk("element* trace quick", settle=0.5)
     return jsonify(ok=True)
 
 
+START_LOCK = threading.Lock()
+
+
 @app.post("/api/start")
 def start():
-    problems = preflight()
-    if problems:
-        return jsonify(error=problems[0], problems=problems), 409
-    START.update(settings=(request.get_json(silent=True) or {}).get("settings"),
-                 since=time.time(), error=None, cancel=False)
-    START["thread"] = threading.Thread(target=_prepare_and_burn, daemon=True)
-    START["thread"].start()
-    return jsonify(ok=True, preparing=True)
+    if not START_LOCK.acquire(blocking=False):
+        return jsonify(error="Another START is already being handled."), 409
+    try:
+        problems = preflight()
+        if problems:
+            return jsonify(error=problems[0], problems=problems), 409
+        START.update(settings=(request.get_json(silent=True) or {}).get("settings"),
+                     since=time.time(), error=None, cancel=False)
+        START["thread"] = threading.Thread(target=_prepare_and_burn, daemon=True)
+        START["thread"].start()  # preparing() is True from here on, so a second START is refused
+        return jsonify(ok=True, preparing=True)
+    finally:
+        START_LOCK.release()
 
 
 @app.errorhandler(OSError)
@@ -412,14 +489,17 @@ def mk_unreachable(e):
 
 @app.post("/api/stop")
 def stop():
-    stop_now()
+    if not stop_now():
+        return jsonify(error="The Pi couldn't confirm the laser stopped. "
+                             "Turn the machine's power switch OFF now."), 500
     return jsonify(ok=True)
 
 
 @app.post("/api/home")
 def home():
-    if preparing():
-        return jsonify(error="Wait: a job is being prepared. Press STOP to cancel it."), 409
+    reason = busy_reason()
+    if reason:
+        return jsonify(error=reason), 409
     mk("home", settle=0.5)
     return jsonify(ok=True)
 

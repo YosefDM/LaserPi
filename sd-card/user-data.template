@@ -78,7 +78,7 @@ write_files:
                   res = {'code': -1, 'output': (e.stdout or b'').decode(errors='replace') + '\n[stopped after 30 minutes]'}
               self._send(json.dumps(res).encode(), 'application/json')
 
-      ThreadingHTTPServer(('0.0.0.0', 80), H).serve_forever()
+      ThreadingHTTPServer(('0.0.0.0', 8080), H).serve_forever()
   - path: /etc/systemd/system/webcmd.service
     content: |
       [Unit]

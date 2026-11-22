@@ -17,7 +17,7 @@ Tablet (Chrome) --Bluetooth--> Raspberry Pi --USB--> Laser (M2 Nano)
 | Web app | `pi/laserweb/app.py` (Flask, port 80) | Upload, outline, start, stop, home, practice/real mode. Drives MeerK40t. |
 | MeerK40t plugin | `pi/mk-plugin/` | Adds a `jobinfo` command (live job progress as JSON) and fixes MeerK40t's console port not coming back after a restart. |
 | MeerK40t | `pi/systemd/meerk40t.service` | The laser software, running with no screen. Console on `127.0.0.1:2323` (blocked from outside by `pi/system/laserpi.nft`). |
-| Command runner | `pi/webcmd/webcmd.py` (port 8080) | Setup-only shell in the browser. Remote access via Cloudflare Tunnel + Access at pi.tabulasms.com. |
+| Command runner | `pi/webcmd/webcmd.py` (port 8080; the SD-card template carries an identical copy) | Setup-only shell in the browser. Remote access via Cloudflare Tunnel + Access at pi.tabulasms.com. |
 | SD card setup | `sd-card/` | cloud-init template + PowerShell script that writes it to the card. |
 
 On the home network the same page is served by the Pi at `http://laserpi.local` and talks to it directly (no Bluetooth).
@@ -60,14 +60,22 @@ sudo cp pi/webcmd/webcmd.py pi/ble/laserble.py /usr/local/bin/
 sudo cp pi/systemd/*.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now meerk40t laserweb laserble webcmd
+sudo systemctl restart meerk40t laserweb laserble webcmd   # picks up the copied files
 ```
 
 ## Secrets (not in this repo)
 
 - `/etc/webcmd.pass`: command runner password
 - `/etc/cloudflared/*.json`, `~/.cloudflared/cert.pem`: Cloudflare tunnel credentials
-- Wi-Fi password and Pi password: typed in when running `sd-card/update-card.ps1`
+- Pi password: typed in when running `sd-card/update-card.ps1`
+- Wi-Fi name and password: in the SD card's own `network-config` file (written once when the card was set up; not in this repo)
 
 ## Safety
 
 Never leave the laser running alone. Water pump and exhaust fan on, lid closed, power at 30–40% to start.
+
+## Tests
+
+```
+python3 -m unittest discover -s tests      # needs flask installed
+```

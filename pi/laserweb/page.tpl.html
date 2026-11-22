@@ -126,6 +126,8 @@
   .bigbtn { border-radius: 16px; padding: clamp(12px, 2.6vh, 22px) 14px; font-size: 18px; font-weight: 700; cursor: pointer; background: #fff; border: 2px solid var(--ink); display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; }
   .bigbtn > .i { width: 32px; height: 32px; }
   .bigbtn small { font-weight: 500; font-size: 13.5px; color: var(--soft); }
+  .bigbtn:disabled { opacity: .45; cursor: not-allowed; }
+  .upload.locked { pointer-events: none; opacity: .55; }
   .bigbtn.dark { background: var(--ink); color: #fff; } .bigbtn.dark small { color: #cfc8bc; }
   .bigbtn:active { transform: scale(.98); }
   .howto { display: grid; gap: 10px; }
@@ -432,10 +434,14 @@ function onNotify(e) {
   if (v[0] & 2) rxBuf = [];
   for (let k = 1; k < v.length; k++) rxBuf.push(v[k]);
   if (!(v[0] & 1)) {
-    const p = pending; pending = null;
-    try { const msg = JSON.parse(new TextDecoder().decode(new Uint8Array(rxBuf))); p && p.resolve(msg); }
-    catch (err) { p && p.reject(new Error("Message got garbled over Bluetooth. Try again.")); }
+    let msg = null;
+    try { msg = JSON.parse(new TextDecoder().decode(new Uint8Array(rxBuf))); } catch (err) {}
     rxBuf = [];
+    const p = pending;
+    if (!p) return;  // nobody is waiting: a late answer to a request that already gave up
+    if (msg && msg.id != null && msg.id !== p.id) return;  // answer to an older request: ignore it
+    pending = null;
+    if (msg) p.resolve(msg); else p.reject(new Error("Message got garbled over Bluetooth. Try again."));
   }
 }
 async function bleOpen() {
@@ -461,11 +467,13 @@ function bleBroken() {
   try { if (d && d.gatt.connected) d.gatt.disconnect(); } catch (e) {}
   btChip(); showConnect(true);
 }
+let bleSeq = 0;
 function bleError(text) { const e = new Error(text); e.ble = true; return e; }
 function bleSend(obj, onProgress) {
   const run = async () => {
     if (!ble) throw bleError("Not connected to the laser. Tap the Bluetooth chip at the top to connect.");
-    const data = await gz(JSON.stringify(obj));
+    const id = ++bleSeq;
+    const data = await gz(JSON.stringify({ ...obj, id }));
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         for (let i = 0; i < data.length; i += ble.chunk) {
@@ -483,10 +491,10 @@ function bleSend(obj, onProgress) {
       }
     }
     return new Promise((resolve, reject) => {
-      pending = { resolve, reject };
+      pending = { resolve, reject, id };
       setTimeout(() => {
         if (pending) { pending = null; bleBroken(); reject(bleError("The laser didn't answer over Bluetooth. Reconnect, then check the top bar before trying again.")); }
-      }, 75000);
+      }, 90000);
     });
   };
   const p = queue.then(run, run); queue = p.catch(() => {}); return p;
@@ -558,7 +566,7 @@ async function refresh() {
     chip("cSoft", s.software ? "ok" : "busy", s.software ? "Pi ready" : "Pi starting up…");
     const pct = s.job && s.job.progress != null ? " · " + Math.round(s.job.progress * 100) + "%" : "";
     chip("cJob", s.busy ? "busy" : "", s.busy ? "Job running" + pct : "No job running");
-    showMode(s.practice);
+    showMode(s.practice, s.mode_known !== false);
     sysState = s; updateSys(); showJob(s);
     if (s.start_error && s.start_error !== shownStartError) { shownStartError = s.start_error; msg($("startMsg"), "err", ic("alert") + s.start_error); }
   } catch (e) { chip("cSoft", "bad", BLE_MODE ? "Pi not answering" : "Can't reach the Pi"); sysState = null; updateSys(); }
@@ -583,6 +591,7 @@ function sysProblem() {
   const s = sysState;
   if (!s) return "Can't reach the Pi. " + (BLE_MODE ? "Tap the Bluetooth chip at the top to reconnect." : "Check it's switched on.");
   if (!s.software) return "The Pi's laser software is still starting. Wait a minute.";
+  if (s.mode_known === false) return "The Pi can't tell if it's in Practice or REAL mode. Tap the mode button at the top to set it.";
   if (!s.practice && !s.laser) return "The laser isn't plugged in to the Pi. Plug in its USB cable, or switch to Practice mode.";
   if (s.busy) return "A job is running. Wait for it to finish, or press STOP.";
   if (!loaded) return "Upload a design first (step 1).";
@@ -595,6 +604,9 @@ function updateSys() {
   else sc("sc2", !!(s && s.laser), s && s.laser ? "Laser plugged in" : "Laser not plugged in", s && s.laser ? "" : "Plug in the USB cable");
   sc("sc3", !!(s && !s.busy), s && s.busy ? "Job running" : "No other job");
   sc("sc4", loaded, loaded ? "Design loaded" : "No design yet", loaded ? "" : "Go to step 1");
+  const jobOn = !!(s && s.busy);
+  $("bOutline").disabled = $("bHome").disabled = jobOn;
+  document.querySelector(".upload").classList.toggle("locked", jobOn);
   updateStart();
 }
 function updateStart() {
@@ -799,14 +811,17 @@ $("mYes").onclick = async () => {
 };
 $("bStop").onclick = async () => {
   try { await api("/api/stop", {}); stopped = true; msg($("startMsg"), "warn", ic("stopsq") + "Stopped."); poll(); }
-  catch (e) { alert((BLE_MODE && !ble ? "Not connected to the laser. " : "Couldn't reach the Pi. ") + "Turn the machine's power switch OFF."); }
+  catch (e) {
+    alert(e.message && e.message.includes("power switch") ? e.message
+      : (BLE_MODE && !ble ? "Not connected to the laser. " : "Couldn't reach the Pi. ") + "Turn the machine's power switch OFF.");
+  }
 };
 // ---------- practice / real mode
 let practice = null;
-function showMode(p) {
+function showMode(p, known = true) {
   practice = !!p;
-  const c = $("cMode"); c.classList.remove("hidden", "practice", "real"); c.classList.add(practice ? "practice" : "real");
-  c.querySelector("span").textContent = practice ? "Practice mode" : "REAL mode";
+  const c = $("cMode"); c.classList.remove("hidden", "practice", "real"); c.classList.add(practice && known ? "practice" : "real");
+  c.querySelector("span").textContent = !known ? "Mode: unknown" : practice ? "Practice mode" : "REAL mode";
   $("mPill").className = "pill" + (practice ? "" : " real");
   $("mPill").textContent = practice ? "Practice mode: the laser won't fire" : "REAL mode: the laser will fire";
   $("mText").textContent = practice
