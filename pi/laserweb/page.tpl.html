@@ -81,6 +81,15 @@
 
   /* step 1 */
   .upload { display: flex; align-items: center; gap: 16px; padding: 18px 20px; border-radius: 16px; background: var(--ink); color: #fff; cursor: pointer; }
+  .uprow { display: flex; gap: 10px; } .uprow .upload { flex: 1; min-width: 0; }
+  .recentbtn { flex: none; width: 108px; border-radius: 16px; border: 2px solid var(--ink); background: #fff; color: var(--ink); font: inherit; font-weight: 700; font-size: 15px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; cursor: pointer; }
+  .recentbtn .i { width: 26px; height: 26px; } .recentbtn:disabled { opacity: .45; cursor: not-allowed; }
+  .recentbox { max-width: 520px !important; }
+  .rlist { display: flex; flex-direction: column; gap: 8px; max-height: 50vh; overflow: auto; margin: 0 0 16px; text-align: left; }
+  .ritem { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px; border: 2px solid var(--edge); border-radius: 13px; background: #fff; cursor: pointer; font: inherit; text-align: left; color: var(--ink); }
+  .ritem:active { background: #f4eee4; } .ritem > .i { width: 22px; height: 22px; color: var(--soft); flex: none; }
+  .ritem b { display: block; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .ritem span { color: var(--soft); font-size: 13.5px; }
+  .modal .row.one { grid-template-columns: 1fr; }
   .upload:active { transform: scale(.985); }
   .upload input { display: none; }
   .upload .big { font-size: 19px; font-weight: 700; }
@@ -281,11 +290,14 @@
 
     <div class="panel on" data-p="1">
       <h2>Pick your design</h2>
-      <label class="upload">
-        <input type="file" id="file" accept=".svg,image/svg+xml">
-        <svg class="i"><use href="#i-upload"/></svg>
-        <div><div class="big" id="upBig">Tap to choose a file</div><div class="small" id="upSmall">An SVG file from Infinite Design</div></div>
-      </label>
+      <div class="uprow">
+        <label class="upload">
+          <input type="file" id="file" accept=".svg,image/svg+xml">
+          <svg class="i"><use href="#i-upload"/></svg>
+          <div><div class="big" id="upBig">Tap to choose a file</div><div class="small" id="upSmall">An SVG file from Infinite Design</div></div>
+        </label>
+        <button class="recentbtn hidden" id="bRecent"><svg class="i"><use href="#i-clock"/></svg>Recent</button>
+      </div>
       <div class="prog hidden" id="upProg">
         <div class="bar"><i id="upBar"></i></div>
         <div class="pt"><span id="upStage">Sending to the Pi</span><span id="upPct">0%</span></div>
@@ -372,6 +384,15 @@
     <button class="go2" id="bConnect"><svg class="i"><use href="#i-bt"/></svg>Connect</button>
     <div class="err" id="cErr"></div>
     <div class="hint">Bluetooth and Location need to be turned on on this tablet.</div>
+  </div>
+</div>
+
+<div class="modal hidden" id="recentModal">
+  <div class="box2 recentbox">
+    <h3>Recent designs</h3>
+    <p>Tap one to load it again. The Pi keeps the last 8.</p>
+    <div class="rlist" id="rList"></div>
+    <div class="row one"><button id="rClose" style="background:#e9e1d3">Close</button></div>
   </div>
 </div>
 
@@ -568,22 +589,56 @@ async function refresh() {
     chip("cJob", s.busy ? "busy" : "", s.busy ? "Job running" + pct : "No job running");
     showMode(s.practice, s.mode_known !== false);
     sysState = s; updateSys(); showJob(s);
-    if (s.has_design && !loaded && !triedResume) { triedResume = true; resumeDesign(); }
+    if (!recentChecked) { recentChecked = true; loadRecentList(); }
     if (s.start_error && s.start_error !== shownStartError) { shownStartError = s.start_error; msg($("startMsg"), "err", ic("alert") + s.start_error); }
   } catch (e) { chip("cSoft", "bad", BLE_MODE ? "Pi not answering" : "Can't reach the Pi"); sysState = null; updateSys(); }
 }
-let pollTimer = null, polling = false, pollAgain = false, shownStartError = null, triedResume = false;
-async function resumeDesign() {
-  // The Pi still has the last design: carry on with it instead of asking for the file again.
-  try {
-    const j = await api("/api/design");
-    if (loaded) return;  // a new file was picked meanwhile
-    loaded = true;
-    $("upBig").textContent = j.name || "Design on the Pi";
-    $("upSmall").textContent = "Already on the Pi. Tap to pick a different file";
-    preview(j.size); buildOps(j.ops); go(step); updateSys();
-    if (BLE_MODE && !localUrl) $("facts").insertAdjacentHTML("beforeend", '<div class="fact">' + ic("image") + "No picture after a reload</div>");
-  } catch (e) { /* nothing to pick up: the page simply starts at step 1 */ }
+let pollTimer = null, polling = false, pollAgain = false, shownStartError = null, recentChecked = false;
+
+// ---------- recent designs (kept on the Pi)
+let recent = [];
+async function loadRecentList() {
+  try { recent = (await api("/api/recent")).designs || []; } catch (e) { return; }
+  $("bRecent").classList.toggle("hidden", recent.length === 0);
+}
+const ago = (t) => t < 90 ? "just now" : t < 3600 ? Math.round(t / 60) + " min ago"
+  : t < 86400 ? Math.round(t / 3600) + " h ago" : Math.round(t / 86400) + " days ago";
+$("bRecent").onclick = async () => {
+  await loadRecentList();
+  const list = $("rList"); list.innerHTML = "";
+  if (!recent.length) list.textContent = "Nothing yet.";
+  recent.forEach(d => {
+    const b = document.createElement("button"); b.className = "ritem";
+    b.innerHTML = ic("image") + "<div><b></b><span></span></div>";
+    b.querySelector("b").textContent = d.name;
+    b.querySelector("span").textContent = (d.size ? Math.round(d.size[0]) + " × " + Math.round(d.size[1]) + " mm  ·  " : "") + ago(d.ago);
+    b.onclick = () => { $("recentModal").classList.add("hidden"); loadRecent(d); };
+    list.appendChild(b);
+  });
+  $("recentModal").classList.remove("hidden");
+};
+$("rClose").onclick = () => $("recentModal").classList.add("hidden");
+async function loadRecent(d) {
+  $("upBig").textContent = d.name; $("upSmall").textContent = "Loading it on the Pi…";
+  unmsg($("upMsg"));
+  if (localUrl) { URL.revokeObjectURL(localUrl); localUrl = null; }  // the picture on this tablet is for another file
+  const up = document.querySelector(".upload"); up.classList.add("busy"); $("bRecent").disabled = true;
+  try { designLoaded(await api("/api/recent/load", { id: d.id }), "Loaded from your recent designs. Check it on the left, then tap Next."); }
+  catch (e) { designFailed(e); }
+  up.classList.remove("busy"); $("bRecent").disabled = false;
+}
+function designLoaded(j, note) {
+  loaded = true;
+  $("upSmall").textContent = "Loaded. Tap to pick a different file";
+  preview(j.size); buildOps(j.ops); go(1); updateSys();
+  if (BLE_MODE && !localUrl) $("facts").insertAdjacentHTML("beforeend", '<div class="fact">' + ic("image") + "No picture for recent designs</div>");
+  msg($("upMsg"), "ok", ic("check") + note);
+  loadRecentList();
+}
+function designFailed(e) {
+  loaded = false; go(1); updateSys();
+  $("upSmall").textContent = "Tap to try another file";
+  msg($("upMsg"), "err", ic("alert") + e.message);
 }
 async function poll() {
   if (polling) { pollAgain = true; return; }  // a check is already running: just run one more after it
@@ -620,6 +675,7 @@ function updateSys() {
   const jobOn = !!(s && s.busy);
   $("bOutline").disabled = $("bHome").disabled = jobOn;
   document.querySelector(".upload").classList.toggle("locked", jobOn);
+  $("bRecent").disabled = jobOn;
   updateStart();
 }
 function updateStart() {
@@ -733,15 +789,10 @@ $("file").addEventListener("change", async () => {
     done(); prog.classList.remove("wait"); $("upBar").style.width = "100%"; steps(4);
     $("upStage").textContent = "Done"; $("upPct").textContent = ((Date.now() - t0) / 1000).toFixed(1) + "s";
     setTimeout(() => prog.classList.add("hidden"), 1800);
-    loaded = true;
-    $("upSmall").textContent = "Loaded. Tap to pick a different file";
-    preview(j.size); buildOps(j.ops); go(1); updateSys();
-    msg($("upMsg"), "ok", ic("check") + "Design loaded. Check it on the left, then tap Next.");
+    designLoaded(j, "Design loaded. Check it on the left, then tap Next.");
   } catch (e) {
     done(); prog.classList.add("hidden");
-    loaded = false; go(1); updateSys();
-    $("upSmall").textContent = "Tap to try another file";
-    msg($("upMsg"), "err", ic("alert") + e.message);
+    designFailed(e);
   }
   $("file").value = "";
 });

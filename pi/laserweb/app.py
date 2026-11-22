@@ -6,10 +6,12 @@ MeerK40t runs as a separate background service with its console server on
 """
 import configparser
 import glob
+import hashlib
 import json
 import math
 import os
 import re
+import shutil
 import socket
 import subprocess
 import threading
@@ -21,7 +23,8 @@ from flask import Flask, jsonify, request, send_file
 MK_HOST, MK_PORT = "127.0.0.1", 2323
 JOB_DIR = os.path.expanduser("~/jobs")
 JOB_FILE = os.path.join(JOB_DIR, "current.svg")
-JOB_INFO = os.path.join(JOB_DIR, "current.json")  # what the page needs to pick the design up again after a reload
+RECENT_DIR = os.path.join(JOB_DIR, "recent")  # the last few designs, so they can be loaded again from the page
+RECENT_KEEP = 8
 BED_W, BED_H = 600, 400  # mm
 MK_CFG = os.path.expanduser("~/.config/MeerK40t/MeerK40t.cfg")
 
@@ -35,7 +38,7 @@ LIMITS = {
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 20 * 1024 * 1024  # 20 MB is far more than any design needs
-os.makedirs(JOB_DIR, exist_ok=True)
+os.makedirs(RECENT_DIR, exist_ok=True)
 
 
 # ---------------------------------------------------------------- MeerK40t
@@ -404,42 +407,88 @@ def upload():
     f = request.files.get("file")
     if not f or not f.filename.lower().endswith(".svg"):
         return jsonify(error="Please choose an SVG file (it should end in .svg)."), 400
-    if os.path.exists(JOB_INFO):
-        os.remove(JOB_INFO)
     f.save(JOB_FILE)
+    result, error, code = load_design(os.path.basename(f.filename or "design.svg"))
+    if error:
+        return jsonify(error=error), code
+    remember_design(result)
+    return jsonify(result)
+
+
+def load_design(name):
+    """Load JOB_FILE into MeerK40t and describe it for the page. Returns (result, error, http_code)."""
     out = mk("element* delete", f"load {JOB_FILE}", settle=1.0, limit=45, until="File loaded")
     if "File loaded" not in out:
-        return jsonify(error="The laser software could not read this file. "
-                             "Try exporting it again as a plain SVG."), 400
+        return None, ("The laser software could not read this file. "
+                      "Try exporting it again as a plain SVG."), 400
     op_text = mk("operations", settle=0.5).split("Operations:")[-1]
     ops = parse_operations(op_text)
     counts = op_contents(mk("tree list", settle=0.5))
     listed = [l for l in op_text.splitlines() if re.match(r"^\s*\d+:", l)]
     if (listed and not ops) or (ops and not counts):
         # MeerK40t answered, but not in the format this page understands (e.g. after an update)
-        return jsonify(error="The Pi couldn't read the laser software's list of steps. "
-                             "The drawing is probably fine: this needs a fix on the Pi."), 500
+        return None, ("The Pi couldn't read the laser software's list of steps. "
+                      "The drawing is probably fine: this needs a fix on the Pi."), 500
     for op in ops:
         op["parts"] = counts.get(op["index"], 0)
     ops = [op for op in ops if op["parts"] > 0]
     if not ops:
-        return jsonify(error="Nothing in this drawing will be lasered. Make the lines red (cut) "
-                             "or blue (engrave lines), or fill shapes with black (engrave fill)."), 400
-    result = dict(ops=ops, size=svg_size_mm(JOB_FILE), bed=[BED_W, BED_H],
-                  name=os.path.basename(f.filename or "design.svg"))
-    with open(JOB_INFO, "w") as fh:
-        json.dump(result, fh)
+        return None, ("Nothing in this drawing will be lasered. Make the lines red (cut) "
+                      "or blue (engrave lines), or fill shapes with black (engrave fill)."), 400
+    return dict(ops=ops, size=svg_size_mm(JOB_FILE), bed=[BED_W, BED_H], name=name), None, 200
+
+
+def remember_design(result):
+    """Keep a copy of a design that loaded fine, newest first; the same file sent again moves to the top."""
+    with open(JOB_FILE, "rb") as fh:
+        rid = hashlib.sha1(fh.read()).hexdigest()[:12]
+    shutil.copyfile(JOB_FILE, os.path.join(RECENT_DIR, rid + ".svg"))
+    meta = dict(id=rid, name=result["name"], size=result["size"], when=time.time())
+    with open(os.path.join(RECENT_DIR, rid + ".json"), "w") as fh:
+        json.dump(meta, fh)
+    for old in recent_designs()[RECENT_KEEP:]:
+        for ext in (".svg", ".json"):
+            try:
+                os.remove(os.path.join(RECENT_DIR, old["id"] + ext))
+            except OSError:
+                pass
+
+
+def recent_designs():
+    items = []
+    for path in glob.glob(os.path.join(RECENT_DIR, "*.json")):
+        try:
+            with open(path) as fh:
+                meta = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        if os.path.exists(os.path.join(RECENT_DIR, meta.get("id", "") + ".svg")):
+            items.append(meta)
+    return sorted(items, key=lambda m: m.get("when", 0), reverse=True)
+
+
+@app.get("/api/recent")
+def recent_list():
+    return jsonify(designs=[dict(m, ago=round(time.time() - m.get("when", 0))) for m in recent_designs()])
+
+
+@app.post("/api/recent/load")
+def recent_load():
+    reason = busy_reason()
+    if reason:
+        return jsonify(error=reason), 409
+    rid = str((request.get_json(silent=True) or {}).get("id", ""))
+    src = os.path.join(RECENT_DIR, rid + ".svg")
+    if not re.fullmatch(r"[0-9a-f]{12}", rid) or not os.path.exists(src):
+        return jsonify(error="That design isn't on the Pi anymore."), 404
+    with open(os.path.join(RECENT_DIR, rid + ".json")) as fh:
+        name = json.load(fh).get("name", "design.svg")
+    shutil.copyfile(src, JOB_FILE)
+    result, error, code = load_design(name)
+    if error:
+        return jsonify(error=error), code
+    remember_design(result)
     return jsonify(result)
-
-
-@app.get("/api/design")
-def design_info():
-    """The design already on the Pi, so a reloaded page can carry on without uploading again."""
-    try:
-        with open(JOB_INFO) as fh:
-            return jsonify(json.load(fh))
-    except (OSError, ValueError):
-        return jsonify(error="No design on the Pi yet."), 404
 
 
 def apply_settings(settings):
