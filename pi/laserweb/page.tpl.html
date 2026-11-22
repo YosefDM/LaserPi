@@ -144,6 +144,23 @@
   .check.on > .i { color: var(--go); }
   .check.on .box { background: var(--go); border-color: var(--go); }
   .check.on .box .i { display: block; }
+  .sys { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .sc { display: flex; align-items: center; gap: 9px; padding: 8px 12px; border-radius: 12px; font-size: 14.5px; font-weight: 600; background: #efe7da; color: var(--soft); }
+  .sc .i { width: 20px; height: 20px; flex: none; }
+  .sc.ok { background: #ecf8f0; color: #145c33; } .sc.bad { background: #ffe7e5; color: #8c1510; }
+  .sc .sub { font-weight: 500; font-size: 12.5px; opacity: .85; display: block; }
+  .sechead { font-size: 12.5px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase; color: var(--soft); margin: 2px 0 -2px; }
+  .job { flex: none; background: var(--ink); color: #fff; border-radius: 16px; padding: 14px 16px; }
+  .job .jt { display: flex; align-items: center; gap: 9px; font-weight: 700; font-size: 16px; }
+  .job .jt .i { width: 20px; height: 20px; color: #ff8a6b; }
+  .job .jt .pill { margin-left: auto; font-size: 12.5px; padding: 3px 10px; border-radius: 999px; background: #4a3f22; color: #ffd98a; }
+  .job .jt .pill.real { background: #5a1d18; color: #ffd0cb; }
+  .job .jbar { height: 14px; border-radius: 999px; background: #3b3732; overflow: hidden; margin: 11px 0 8px; }
+  .job .jbar i { display: block; height: 100%; width: 0; border-radius: 999px; background: linear-gradient(90deg, #ff5a3c, #ffb03a); transition: width .5s linear; }
+  .job.done .jbar i { background: #3ddc84; }
+  .job .jn { display: flex; justify-content: space-between; gap: 10px; font-size: 14.5px; font-variant-numeric: tabular-nums; }
+  .job .jn b { font-size: 18px; }
+  .job .jhint { margin-top: 6px; font-size: 13px; opacity: .7; }
   .gobtn { width: 100%; border: 0; border-radius: 16px; padding: clamp(12px, 2vh, 18px); font-size: 22px; font-weight: 800; background: var(--go); color: #fff; cursor: pointer; box-shadow: 0 5px 0 #145c33; display: flex; align-items: center; justify-content: center; gap: 10px; }
   .gobtn .i { fill: #fff; }
   .gobtn:disabled { background: #b7ae9f; box-shadow: 0 5px 0 #968c7c; cursor: not-allowed; }
@@ -242,6 +259,12 @@
       </div>
     </div>
     <div class="facts" id="facts"></div>
+    <div class="job hidden" id="job">
+      <div class="jt"><svg class="i"><use href="#i-flame"/></svg><span id="jTitle">Lasering…</span><span class="pill" id="jMode">Practice</span></div>
+      <div class="jbar"><i id="jBar"></i></div>
+      <div class="jn"><b id="jPct">0%</b><span id="jTime"></span></div>
+      <div class="jhint" id="jHint">Stay next to the machine. Press STOP if anything looks wrong.</div>
+    </div>
   </section>
 
   <!-- RIGHT: one step at a time -->
@@ -311,6 +334,14 @@
 
     <div class="panel" data-p="4">
       <h2>Safety check, then GO</h2>
+      <div class="sechead">Machine check (automatic)</div>
+      <div class="sys">
+        <div class="sc" id="sc1"><svg class="i"><use href="#i-check"/></svg><span>Pi ready</span></div>
+        <div class="sc" id="sc2"><svg class="i"><use href="#i-check"/></svg><span>Laser plugged in</span></div>
+        <div class="sc" id="sc3"><svg class="i"><use href="#i-check"/></svg><span>No other job</span></div>
+        <div class="sc" id="sc4"><svg class="i"><use href="#i-check"/></svg><span>Design loaded</span></div>
+      </div>
+      <div class="sechead">You check</div>
       <div class="checks">
         <label class="check"><input type="checkbox"><svg class="i"><use href="#i-drop"/></svg><span>Water pump on</span><span class="box"><svg class="i"><use href="#i-check"/></svg></span></label>
         <label class="check"><input type="checkbox"><svg class="i"><use href="#i-fan"/></svg><span>Exhaust fan on</span><span class="box"><svg class="i"><use href="#i-check"/></svg></span></label>
@@ -515,11 +546,86 @@ async function refresh() {
     const s = await api("/api/status");
     chip("cLaser", s.laser ? "ok" : "bad", s.laser ? "Laser plugged in" : "Laser not plugged in");
     chip("cSoft", s.software ? "ok" : "busy", s.software ? "Pi ready" : "Pi starting up…");
-    chip("cJob", s.busy ? "busy" : "", s.busy ? "Job running now" : "No job running");
+    const pct = s.job && s.job.progress != null ? " · " + Math.round(s.job.progress * 100) + "%" : "";
+    chip("cJob", s.busy ? "busy" : "", s.busy ? "Job running" + pct : "No job running");
     showMode(s.practice);
-  } catch (e) { chip("cSoft", "bad", BLE_MODE ? "Pi not answering" : "Can't reach the Pi"); }
+    sysState = s; updateSys(); showJob(s);
+  } catch (e) { chip("cSoft", "bad", BLE_MODE ? "Pi not answering" : "Can't reach the Pi"); sysState = null; updateSys(); }
 }
-setInterval(refresh, 3000); refresh();
+let pollTimer = null;
+async function poll() {
+  clearTimeout(pollTimer);
+  await refresh();
+  pollTimer = setTimeout(poll, sysState && sysState.busy ? 1500 : 3000);
+}
+
+// ---------- machine check (automatic) + START lock
+let sysState = null;
+function sc(id, ok, text, sub) {
+  const el = $(id); el.className = "sc " + (ok ? "ok" : "bad");
+  el.innerHTML = ic(ok ? "check" : "x") + `<span>${text}${sub ? `<span class="sub">${sub}</span>` : ""}</span>`;
+}
+function sysProblem() {
+  const s = sysState;
+  if (!s) return "Can't reach the Pi. " + (BLE_MODE ? "Tap the Bluetooth chip at the top to reconnect." : "Check it's switched on.");
+  if (!s.software) return "The Pi's laser software is still starting. Wait a minute.";
+  if (!s.practice && !s.laser) return "The laser isn't plugged in to the Pi. Plug in its USB cable, or switch to Practice mode.";
+  if (s.busy) return "A job is running. Wait for it to finish, or press STOP.";
+  if (!loaded) return "Upload a design first (step 1).";
+  return "";
+}
+function updateSys() {
+  const s = sysState;
+  sc("sc1", !!(s && s.software), s && s.software ? "Pi ready" : "Pi not ready", s ? (s.software ? "" : "Starting up…") : "Not connected");
+  if (s && s.practice) sc("sc2", true, "Laser cable", "Not needed in practice mode");
+  else sc("sc2", !!(s && s.laser), s && s.laser ? "Laser plugged in" : "Laser not plugged in", s && s.laser ? "" : "Plug in the USB cable");
+  sc("sc3", !!(s && !s.busy), s && s.busy ? "Job running" : "No other job");
+  sc("sc4", loaded, loaded ? "Design loaded" : "No design yet", loaded ? "" : "Go to step 1");
+  updateStart();
+}
+function updateStart() {
+  const n = checks.filter(x => x.classList.contains("on")).length, problem = sysProblem();
+  $("bStart").disabled = n < checks.length || !!problem;
+  $("goNote").textContent = problem ? problem
+    : n < checks.length ? `Tick all ${checks.length} to unlock START (${n}/${checks.length})` : "Ready when you are.";
+  $("goNote").style.color = problem ? "#8c1510" : "";
+}
+
+// ---------- live job progress (left side)
+let jobView = null, wasBusy = false, lastJob = null, stopped = false, doneTimer = null;
+const mmss = (t) => { t = Math.max(0, Math.round(t)); return Math.floor(t / 60) + ":" + String(t % 60).padStart(2, "0"); };
+function showJob(s) {
+  const card = $("job");
+  if (s.busy && s.job) {
+    clearTimeout(doneTimer); stopped = false;
+    jobView = { ...s.job, at: Date.now() }; lastJob = jobView;
+    card.classList.remove("hidden", "done"); $("facts").classList.add("hidden");
+    $("jTitle").textContent = s.practice ? "Practice run…" : "Lasering…";
+    $("jMode").textContent = s.practice ? "Practice" : "REAL"; $("jMode").className = "pill" + (s.practice ? "" : " real");
+    $("jHint").textContent = s.practice ? "Pretend run. The laser isn't firing." : "Stay next to the machine. Press STOP if anything looks wrong.";
+    tickJob();
+  } else if (wasBusy && !s.busy) {
+    jobView = null; card.classList.add("done");
+    $("jBar").style.width = "100%"; $("jPct").textContent = stopped ? "Stopped" : "Done";
+    $("jTitle").textContent = stopped ? "Job stopped" : "Finished!";
+    $("jTime").textContent = lastJob && lastJob.elapsed != null ? "took " + mmss(lastJob.elapsed + (Date.now() - lastJob.at) / 1000) : "";
+    $("jHint").textContent = stopped ? "" : "Wait a few seconds for smoke to clear before opening the lid.";
+    if (!stopped) msg($("startMsg"), "ok", ic("check") + "Job finished.");
+    doneTimer = setTimeout(() => { card.classList.add("hidden"); $("facts").classList.remove("hidden"); }, 20000);
+  }
+  wasBusy = !!s.busy;
+}
+function tickJob() {
+  if (!jobView) return;
+  const gone = (jobView.elapsed || 0) + (Date.now() - jobView.at) / 1000, est = jobView.estimate;
+  const pct = est ? Math.min(99, Math.floor(gone / est * 100)) : null;
+  $("jBar").style.width = (pct ?? 0) + "%";
+  $("jPct").textContent = pct != null ? pct + "%" : "Working…";
+  const left = est ? est - gone : null;
+  $("jTime").textContent = mmss(gone) + " gone" + (left != null ? (left > 3 ? "  ·  about " + mmss(left) + " left" : "  ·  almost done") : "")
+    + (jobView.passes > 1 ? `  ·  pass ${jobView.pass} of ${jobView.passes}` : "");
+}
+setInterval(tickJob, 250);
 
 // ---------- step navigation
 let step = 1, loaded = false;
@@ -582,11 +688,11 @@ $("file").addEventListener("change", async () => {
     setTimeout(() => prog.classList.add("hidden"), 1800);
     loaded = true;
     $("upSmall").textContent = "Loaded. Tap to pick a different file";
-    preview(j.size); buildOps(j.ops); go(1);
+    preview(j.size); buildOps(j.ops); go(1); updateSys();
     msg($("upMsg"), "ok", ic("check") + "Design loaded. Check it on the left, then tap Next.");
   } catch (e) {
     done(); prog.classList.add("hidden");
-    loaded = false; go(1);
+    loaded = false; go(1); updateSys();
     $("upSmall").textContent = "Tap to try another file";
     msg($("upMsg"), "err", ic("alert") + e.message);
   }
@@ -649,23 +755,23 @@ $("bHome").onclick = async () => {
 const checks = [...document.querySelectorAll(".check")];
 checks.forEach(c => c.querySelector("input").addEventListener("change", () => {
   c.classList.toggle("on", c.querySelector("input").checked);
-  const n = checks.filter(x => x.classList.contains("on")).length;
-  $("bStart").disabled = n < checks.length;
-  $("goNote").textContent = n < checks.length ? `Tick all ${checks.length} to unlock START (${n}/${checks.length})` : "Ready when you are.";
+  updateStart();
 }));
+poll();
 $("bStart").onclick = () => $("modal").classList.remove("hidden");
 $("mNo").onclick = () => $("modal").classList.add("hidden");
 $("mYes").onclick = async () => {
   $("modal").classList.add("hidden");
   try {
+    $("bStart").disabled = true; $("goNote").textContent = "Starting…";
     await api("/api/start", { settings: settings() });
-    msg($("startMsg"), "ok", ic("flame") + "Lasering! Stay here. Hit STOP if anything looks wrong.");
+    msg($("startMsg"), "ok", ic("flame") + (practice ? "Practice run started. Progress is on the left." : "Lasering! Progress is on the left. Stay here."));
     checks.forEach(c => { c.classList.remove("on"); c.querySelector("input").checked = false; });
-    $("bStart").disabled = true; $("goNote").textContent = "Next job? Tick the checks again.";
-  } catch (e) { msg($("startMsg"), "err", ic("alert") + e.message); }
+    await poll();
+  } catch (e) { msg($("startMsg"), "err", ic("alert") + e.message); await poll(); }
 };
 $("bStop").onclick = async () => {
-  try { await api("/api/stop", {}); msg($("startMsg"), "warn", ic("stopsq") + "Stopped."); refresh(); }
+  try { stopped = true; await api("/api/stop", {}); msg($("startMsg"), "warn", ic("stopsq") + "Stopped."); poll(); }
   catch (e) { alert((BLE_MODE && !ble ? "Not connected to the laser. " : "Couldn't reach the Pi. ") + "Turn the machine's power switch OFF."); }
 };
 // ---------- practice / real mode

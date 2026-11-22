@@ -15,6 +15,7 @@ Tablet (Chrome) --Bluetooth--> Raspberry Pi --USB--> Laser (M2 Nano)
 | Laser page | `site/` on Cloudflare Pages (laser.tabulasms.com) | The app on the tablet. Works offline once opened. Talks to the Pi over Web Bluetooth. |
 | Bluetooth bridge | `pi/ble/laserble.py` | Shows up as **LaserPi**. Passes the page's requests to the local web app. |
 | Web app | `pi/laserweb/app.py` (Flask, port 80) | Upload, outline, start, stop, home, practice/real mode. Drives MeerK40t. |
+| MeerK40t plugin | `pi/mk-plugin/` | Adds a `jobinfo` command (live job progress as JSON) and fixes MeerK40t's console port not coming back after a restart. |
 | MeerK40t | `pi/systemd/meerk40t.service` | The laser software, running with no screen. Console on `127.0.0.1:2323` (blocked from outside by `pi/system/laserpi.nft`). |
 | Command runner | `pi/webcmd/webcmd.py` (port 8080) | Setup-only shell in the browser. Remote access via Cloudflare Tunnel + Access at pi.tabulasms.com. |
 | SD card setup | `sd-card/` | cloud-init template + PowerShell script that writes it to the card. |
@@ -32,6 +33,12 @@ On the home network the same page is served by the Pi at `http://laserpi.local` 
 The laser starts in **practice mode**: START runs a pretend job and the laser never fires. Switch with the
 **Practice / REAL** button in the top bar.
 
+## Before START (automatic checks)
+
+The page and the Pi both check, before any job starts: the laser software is running, no other job is
+running, a design is loaded, and (in REAL mode) the laser's USB cable is plugged in. While a job runs, the
+left side shows live progress (time gone, time left) using MeerK40t's own time estimate.
+
 ## Building the page
 
 ```
@@ -46,6 +53,7 @@ Deploy `site/` to Cloudflare Pages (zip it, then upload under Create deployment)
 
 ```
 python3 -m venv ~/mk-venv && ~/mk-venv/bin/pip install meerk40t pyusb pillow flask bless
+~/mk-venv/bin/pip install ./pi/mk-plugin
 sudo cp pi/system/97-k40-laser.rules /etc/udev/rules.d/
 sudo cp pi/system/laserpi.nft /etc/
 sudo cp pi/webcmd/webcmd.py pi/ble/laserble.py /usr/local/bin/

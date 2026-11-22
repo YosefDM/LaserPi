@@ -6,6 +6,7 @@ MeerK40t runs as a separate background service with its console server on
 """
 import configparser
 import glob
+import json
 import os
 import re
 import socket
@@ -92,14 +93,59 @@ def practice_mode():
     return c.get(dev, "mock", fallback="False") == "True"
 
 
-LAST_BUSY = [False]
+LAST_INFO = [None]  # last answer from the jobinfo plugin
+
+
+def job_info(fresh=False):
+    """Live job details from the laserpi_mk MeerK40t plugin ('jobinfo' command), or None."""
+    if MK_LOCK.locked() and not fresh:
+        return LAST_INFO[0]  # don't queue status checks behind a long upload
+    txt = mk("jobinfo", settle=0.3, limit=3)
+    lines = [l for l in txt.splitlines() if "JOBINFO " in l]
+    if not lines:
+        return None
+    try:
+        LAST_INFO[0] = json.loads(lines[-1].split("JOBINFO ", 1)[1])
+    except ValueError:
+        return None
+    return LAST_INFO[0]
 
 
 def job_running():
-    if MK_LOCK.locked():
-        return LAST_BUSY[0]  # don't queue status checks behind a long upload
-    LAST_BUSY[0] = _job_running()
-    return LAST_BUSY[0]
+    info = job_info()
+    if info is not None:
+        return bool(info.get("jobs"))
+    return _job_running()
+
+
+def job_progress(info):
+    """The running job, for the page: name, time gone, time left and a 0-1 progress."""
+    if not info or not info.get("jobs"):
+        return None
+    j = info["jobs"][0]
+    elapsed, estimate = j.get("elapsed"), j.get("estimate")
+    progress = left = None
+    if elapsed is not None and estimate:
+        progress = min(0.99, elapsed / estimate)
+        left = max(0.0, estimate - elapsed)
+    return {"name": j.get("label"), "status": j.get("status"), "elapsed": elapsed,
+            "estimate": estimate, "left": left, "progress": progress,
+            "pass": j.get("pass_done", 0) + 1, "passes": j.get("passes", 1)}
+
+
+def preflight():
+    """Everything the Pi can check by itself before a job starts. Returns a list of problems."""
+    problems = []
+    if not mk_alive():
+        problems.append("The Pi's laser software isn't ready yet. Wait a minute and try again.")
+    elif job_running():
+        problems.append("A job is already running. Wait for it to finish, or press STOP.")
+    if not os.path.exists(JOB_FILE):
+        problems.append("Upload a design first.")
+    if not practice_mode() and not laser_plugged_in():
+        problems.append("The laser isn't plugged in to the Pi. Plug in its USB cable, "
+                        "or switch to Practice mode.")
+    return problems
 
 
 def _job_running():
@@ -202,13 +248,15 @@ def index():
 @app.get("/api/status")
 def status():
     alive = mk_alive()
-    busy = False
+    busy, job = False, None
     if alive:
         try:
-            busy = job_running()
+            info = job_info()
+            busy = bool(info.get("jobs")) if info is not None else _job_running()
+            job = job_progress(info)
         except OSError:
             alive = False
-    return jsonify(software=alive, laser=laser_plugged_in(), busy=busy,
+    return jsonify(software=alive, laser=laser_plugged_in(), busy=busy, job=job,
                    has_design=os.path.exists(JOB_FILE), practice=practice_mode())
 
 
@@ -276,11 +324,22 @@ def outline():
 
 @app.post("/api/start")
 def start():
-    if not os.path.exists(JOB_FILE):
-        return jsonify(error="Upload a design first."), 400
+    problems = preflight()
+    if problems:
+        return jsonify(error=problems[0], problems=problems), 409
     apply_settings((request.get_json(silent=True) or {}).get("settings"))
     mk("burn", settle=1.0)
-    return jsonify(ok=True)
+    for _ in range(10):  # make sure the job really made it into the laser's queue
+        info = job_info(fresh=True)
+        if info and info.get("jobs"):
+            return jsonify(ok=True, job=job_progress(info))
+        time.sleep(0.5)
+    return jsonify(error="The laser software didn't take the job. Press START again."), 500
+
+
+@app.get("/api/preflight")
+def preflight_route():
+    return jsonify(problems=preflight())
 
 
 @app.post("/api/stop")
