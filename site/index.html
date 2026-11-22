@@ -568,10 +568,23 @@ async function refresh() {
     chip("cJob", s.busy ? "busy" : "", s.busy ? "Job running" + pct : "No job running");
     showMode(s.practice, s.mode_known !== false);
     sysState = s; updateSys(); showJob(s);
+    if (s.has_design && !loaded && !triedResume) { triedResume = true; resumeDesign(); }
     if (s.start_error && s.start_error !== shownStartError) { shownStartError = s.start_error; msg($("startMsg"), "err", ic("alert") + s.start_error); }
   } catch (e) { chip("cSoft", "bad", BLE_MODE ? "Pi not answering" : "Can't reach the Pi"); sysState = null; updateSys(); }
 }
-let pollTimer = null, polling = false, pollAgain = false, shownStartError = null;
+let pollTimer = null, polling = false, pollAgain = false, shownStartError = null, triedResume = false;
+async function resumeDesign() {
+  // The Pi still has the last design: carry on with it instead of asking for the file again.
+  try {
+    const j = await api("/api/design");
+    if (loaded) return;  // a new file was picked meanwhile
+    loaded = true;
+    $("upBig").textContent = j.name || "Design on the Pi";
+    $("upSmall").textContent = "Already on the Pi. Tap to pick a different file";
+    preview(j.size); buildOps(j.ops); go(step); updateSys();
+    if (BLE_MODE && !localUrl) $("facts").insertAdjacentHTML("beforeend", '<div class="fact">' + ic("image") + "No picture after a reload</div>");
+  } catch (e) { /* nothing to pick up: the page simply starts at step 1 */ }
+}
 async function poll() {
   if (polling) { pollAgain = true; return; }  // a check is already running: just run one more after it
   polling = true; clearTimeout(pollTimer);
@@ -735,8 +748,10 @@ $("file").addEventListener("change", async () => {
 
 function preview(size) {
   const img = $("prev"), mat = $("mat"), facts = $("facts");
-  $("empty").classList.add("hidden"); img.classList.remove("hidden"); mat.classList.remove("hidden");
-  img.src = BLE_MODE ? localUrl : "/api/design.svg?t=" + Date.now();
+  const noPicture = BLE_MODE && !localUrl;  // picked up after a reload: the picture isn't on this tablet
+  $("empty").classList.add("hidden"); mat.classList.remove("hidden");
+  img.classList.toggle("hidden", noPicture);
+  if (!noPicture) img.src = BLE_MODE ? localUrl : "/api/design.svg?t=" + Date.now();
   if (size) {
     const [w, h] = size, pw = Math.min(w, 600) / 6 + "%", ph = Math.min(h, 400) / 4 + "%";
     [img, mat].forEach(el => { el.style.width = pw; el.style.height = ph; });

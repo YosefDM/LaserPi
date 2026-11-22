@@ -21,6 +21,7 @@ from flask import Flask, jsonify, request, send_file
 MK_HOST, MK_PORT = "127.0.0.1", 2323
 JOB_DIR = os.path.expanduser("~/jobs")
 JOB_FILE = os.path.join(JOB_DIR, "current.svg")
+JOB_INFO = os.path.join(JOB_DIR, "current.json")  # what the page needs to pick the design up again after a reload
 BED_W, BED_H = 600, 400  # mm
 MK_CFG = os.path.expanduser("~/.config/MeerK40t/MeerK40t.cfg")
 
@@ -403,21 +404,42 @@ def upload():
     f = request.files.get("file")
     if not f or not f.filename.lower().endswith(".svg"):
         return jsonify(error="Please choose an SVG file (it should end in .svg)."), 400
+    if os.path.exists(JOB_INFO):
+        os.remove(JOB_INFO)
     f.save(JOB_FILE)
     out = mk("element* delete", f"load {JOB_FILE}", settle=1.0, limit=45, until="File loaded")
     if "File loaded" not in out:
         return jsonify(error="The laser software could not read this file. "
                              "Try exporting it again as a plain SVG."), 400
-    ops = parse_operations(mk("operations", settle=0.5).split("Operations:")[-1])
+    op_text = mk("operations", settle=0.5).split("Operations:")[-1]
+    ops = parse_operations(op_text)
     counts = op_contents(mk("tree list", settle=0.5))
+    listed = [l for l in op_text.splitlines() if re.match(r"^\s*\d+:", l)]
+    if (listed and not ops) or (ops and not counts):
+        # MeerK40t answered, but not in the format this page understands (e.g. after an update)
+        return jsonify(error="The Pi couldn't read the laser software's list of steps. "
+                             "The drawing is probably fine: this needs a fix on the Pi."), 500
     for op in ops:
         op["parts"] = counts.get(op["index"], 0)
     ops = [op for op in ops if op["parts"] > 0]
     if not ops:
         return jsonify(error="Nothing in this drawing will be lasered. Make the lines red (cut) "
                              "or blue (engrave lines), or fill shapes with black (engrave fill)."), 400
-    size = svg_size_mm(JOB_FILE)
-    return jsonify(ops=ops, size=size, bed=[BED_W, BED_H])
+    result = dict(ops=ops, size=svg_size_mm(JOB_FILE), bed=[BED_W, BED_H],
+                  name=os.path.basename(f.filename or "design.svg"))
+    with open(JOB_INFO, "w") as fh:
+        json.dump(result, fh)
+    return jsonify(result)
+
+
+@app.get("/api/design")
+def design_info():
+    """The design already on the Pi, so a reloaded page can carry on without uploading again."""
+    try:
+        with open(JOB_INFO) as fh:
+            return jsonify(json.load(fh))
+    except (OSError, ValueError):
+        return jsonify(error="No design on the Pi yet."), 404
 
 
 def apply_settings(settings):
