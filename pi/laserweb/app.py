@@ -10,6 +10,7 @@ import json
 import os
 import re
 import socket
+import subprocess
 import threading
 import time
 import xml.etree.ElementTree as ET
@@ -45,7 +46,7 @@ def mk(*commands, settle=0.6, limit=15.0, until=None):
         return _mk(commands, settle, limit, until)
 
 
-def _mk(commands, settle, limit, until):
+def _mk(commands, settle, limit, until, abort=None):
     out = b""
     with socket.create_connection((MK_HOST, MK_PORT), timeout=5) as s:
         s.settimeout(0.2)
@@ -62,6 +63,8 @@ def _mk(commands, settle, limit, until):
             except socket.timeout:
                 pass
             now = time.time()
+            if abort is not None and abort():
+                break
             waiting = until is not None and until.encode() not in out
             if (now - last > settle and not waiting) or now - start > limit:
                 break
@@ -139,10 +142,60 @@ def job_progress(info):
             "pass": j.get("pass_done", 0) + 1, "passes": j.get("passes", 1)}
 
 
+# START prepares the job in the background: designs with fill can take a minute or more to plan.
+START = {"thread": None, "since": 0.0, "error": None, "cancel": False}
+
+
+def preparing():
+    t = START["thread"]
+    return t is not None and t.is_alive()
+
+
+def _prepare_and_burn():
+    try:
+        with MK_LOCK:
+            out = _mk(("element* delete", f"load {JOB_FILE}"), 1.0, 120, "File loaded",
+                      abort=lambda: START["cancel"])
+            if START["cancel"]:
+                return
+            if "File loaded" not in out:
+                START["error"] = "The laser software couldn't read the design. Upload it again."
+                return
+            _apply_settings(START["settings"])
+            out = _mk(("burn",), 1.0, 900, "Spooled Plan", abort=lambda: START["cancel"])
+        if START["cancel"]:
+            return
+        if "Spooled Plan" not in out:
+            info = job_info(fresh=True)
+            if not (info and info.get("jobs")):
+                START["error"] = ("The laser software couldn't prepare this design. "
+                                  "Try a simpler design, or export it again.")
+    except OSError:
+        if not START["cancel"]:
+            START["error"] = "The Pi's laser software stopped while preparing the job."
+
+
+def stop_now():
+    """STOP never waits in line behind other work: it gets its own connection."""
+    if preparing():
+        # Nothing is lasering yet. Restarting the laser software is the only sure way to
+        # cancel a half-prepared job, so it can't start by itself a minute from now.
+        START["cancel"] = True
+        try:
+            _mk(("estop",), 0.3, 2, None)  # in case the job slipped into the queue just now
+        except OSError:
+            pass
+        subprocess.Popen(["sudo", "-n", "systemctl", "restart", "meerk40t"])
+        return
+    _mk(("estop",), 0.5, 5, None)
+
+
 def preflight():
     """Everything the Pi can check by itself before a job starts. Returns a list of problems."""
     problems = []
-    if not mk_alive():
+    if preparing():
+        problems.append("A job is being prepared. Wait for it to start, or press STOP.")
+    elif not mk_alive():
         problems.append("The Pi's laser software isn't ready yet. Wait a minute and try again.")
     elif job_running():
         problems.append("A job is already running. Wait for it to finish, or press STOP.")
@@ -261,7 +314,10 @@ def status():
             job = job_progress(LAST_INFO[0]) if busy else None
         except OSError:
             alive = False
-    return jsonify(software=alive, laser=laser_plugged_in(), busy=busy, job=job,
+    prep = preparing()
+    return jsonify(software=alive, laser=laser_plugged_in(), busy=busy or prep, job=job,
+                   preparing=prep, prep_secs=round(time.time() - START["since"]) if prep else None,
+                   start_error=START["error"],
                    has_design=os.path.exists(JOB_FILE), practice=practice_mode())
 
 
@@ -288,6 +344,8 @@ def design():
 
 @app.post("/api/upload")
 def upload():
+    if preparing():
+        return jsonify(error="Wait: a job is being prepared. Press STOP to cancel it."), 409
     f = request.files.get("file")
     if not f or not f.filename.lower().endswith(".svg"):
         return jsonify(error="Please choose an SVG file (it should end in .svg)."), 400
@@ -309,6 +367,11 @@ def upload():
 
 
 def apply_settings(settings):
+    with MK_LOCK:
+        _apply_settings(settings)
+
+
+def _apply_settings(settings):
     cmds = []
     for s in settings or []:
         kind = s.get("kind")
@@ -318,11 +381,13 @@ def apply_settings(settings):
         i = int(s["index"])
         cmds += [f"operation{i} speed {speed}", f"operation{i} passes {passes}"]
     if cmds:
-        mk(*cmds, settle=0.4)
+        _mk(cmds, 0.4, 15.0, None)
 
 
 @app.post("/api/outline")
 def outline():
+    if preparing():
+        return jsonify(error="Wait: a job is being prepared. Press STOP to cancel it."), 409
     mk("element* trace quick", settle=0.5)
     return jsonify(ok=True)
 
@@ -332,16 +397,11 @@ def start():
     problems = preflight()
     if problems:
         return jsonify(error=problems[0], problems=problems), 409
-    apply_settings((request.get_json(silent=True) or {}).get("settings"))
-    out = mk("burn", settle=1.0)
-    if "Spooled Plan" in out:  # MeerK40t accepted the job (it may already be done if it was short)
-        info = job_info(fresh=True)
-        return jsonify(ok=True, job=job_progress(info))
-    info = job_info(fresh=True)
-    if info and info.get("jobs"):
-        return jsonify(ok=True, job=job_progress(info))
-    return jsonify(error="The Pi couldn't confirm the job started. Look at the laser before "
-                         "doing anything, and don't press START twice."), 500
+    START.update(settings=(request.get_json(silent=True) or {}).get("settings"),
+                 since=time.time(), error=None, cancel=False)
+    START["thread"] = threading.Thread(target=_prepare_and_burn, daemon=True)
+    START["thread"].start()
+    return jsonify(ok=True, preparing=True)
 
 
 @app.errorhandler(OSError)
@@ -352,12 +412,14 @@ def mk_unreachable(e):
 
 @app.post("/api/stop")
 def stop():
-    mk("estop", settle=0.5)
+    stop_now()
     return jsonify(ok=True)
 
 
 @app.post("/api/home")
 def home():
+    if preparing():
+        return jsonify(error="Wait: a job is being prepared. Press STOP to cancel it."), 409
     mk("home", settle=0.5)
     return jsonify(ok=True)
 

@@ -454,31 +454,40 @@ async function bleConnect() {
   }
   await bleOpen();
 }
+const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), ms))]);
+function bleBroken() {
+  // The link stopped answering: drop it so the page never waits forever, and ask to reconnect.
+  const d = dev; ble = null; pending = null;
+  try { if (d && d.gatt.connected) d.gatt.disconnect(); } catch (e) {}
+  btChip(); showConnect(true);
+}
+function bleError(text) { const e = new Error(text); e.ble = true; return e; }
 function bleSend(obj, onProgress) {
   const run = async () => {
-    if (!ble) throw new Error("Not connected to the laser. Tap Connect at the top.");
+    if (!ble) throw bleError("Not connected to the laser. Tap the Bluetooth chip at the top to connect.");
     const data = await gz(JSON.stringify(obj));
-    const answer = new Promise((resolve, reject) => {
-      pending = { resolve, reject };
-      setTimeout(() => { if (pending) { pending = null; reject(new Error("The laser didn't answer. Try again.")); } }, 40000);
-    });
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         for (let i = 0; i < data.length; i += ble.chunk) {
           const part = data.slice(i, i + ble.chunk), last = i + ble.chunk >= data.length;
           const pkt = new Uint8Array(part.length + 1);
           pkt[0] = (i === 0 ? 2 : 0) | (last ? 0 : 1); pkt.set(part, 1);
-          await ble.rx.writeValueWithResponse(pkt);
+          await withTimeout(ble.rx.writeValueWithResponse(pkt), 10000);
           if (onProgress) onProgress(Math.min(i + ble.chunk, data.length), data.length);
         }
         if (onProgress) onProgress(-1, data.length);
         break;
       } catch (e) {
-        if (attempt === 0 && ble && ble.chunk > 19) { ble.chunk = 19; continue; }
-        pending = null; throw new Error("Lost the Bluetooth connection. Tap Connect and try again.");
+        if (attempt === 0 && ble && ble.chunk > 19 && e.message !== "timeout") { ble.chunk = 19; continue; }
+        bleBroken(); throw bleError("Lost the Bluetooth connection. Reconnect, then check the top bar before trying again.");
       }
     }
-    return answer;
+    return new Promise((resolve, reject) => {
+      pending = { resolve, reject };
+      setTimeout(() => {
+        if (pending) { pending = null; bleBroken(); reject(bleError("The laser didn't answer over Bluetooth. Reconnect, then check the top bar before trying again.")); }
+      }, 75000);
+    });
   };
   const p = queue.then(run, run); queue = p.catch(() => {}); return p;
 }
@@ -551,9 +560,10 @@ async function refresh() {
     chip("cJob", s.busy ? "busy" : "", s.busy ? "Job running" + pct : "No job running");
     showMode(s.practice);
     sysState = s; updateSys(); showJob(s);
+    if (s.start_error && s.start_error !== shownStartError) { shownStartError = s.start_error; msg($("startMsg"), "err", ic("alert") + s.start_error); }
   } catch (e) { chip("cSoft", "bad", BLE_MODE ? "Pi not answering" : "Can't reach the Pi"); sysState = null; updateSys(); }
 }
-let pollTimer = null, polling = false, pollAgain = false;
+let pollTimer = null, polling = false, pollAgain = false, shownStartError = null;
 async function poll() {
   if (polling) { pollAgain = true; return; }  // a check is already running: just run one more after it
   polling = true; clearTimeout(pollTimer);
@@ -606,15 +616,22 @@ function showJob(s) {
     $("jTitle").textContent = s.practice ? "Practice run…" : "Lasering…";
     $("jMode").textContent = s.practice ? "Practice" : "REAL"; $("jMode").className = "pill" + (s.practice ? "" : " real");
     $("jHint").textContent = s.practice ? "Pretend run. The laser isn't firing." : "Stay next to the machine. Press STOP if anything looks wrong.";
-    if (s.job) { card.classList.remove("indet"); jobView = { ...s.job, at: Date.now() }; lastJob = jobView; tickJob(); }
+    if (s.preparing) {
+      card.classList.add("indet"); jobView = null;
+      $("jTitle").textContent = "Preparing the job…"; $("jPct").textContent = (s.prep_secs || 0) + "s";
+      $("jTime").textContent = "Designs with fill can take a minute or two";
+      $("jHint").textContent = "Nothing is lasering yet. STOP cancels it.";
+    } else if (s.job) { card.classList.remove("indet"); jobView = { ...s.job, at: Date.now() }; lastJob = jobView; tickJob(); }
     else { card.classList.add("indet"); jobView = null; $("jPct").textContent = "Working…"; $("jTime").textContent = "No time estimate right now"; }
   } else if (wasBusy && !s.busy) {
+    const failed = !!s.start_error && !lastJob && !stopped;
     jobView = null; card.classList.remove("indet"); card.classList.add("done");
-    $("jBar").style.width = "100%"; $("jPct").textContent = stopped ? "Stopped" : "Done";
-    $("jTitle").textContent = stopped ? "Job stopped" : "Finished!";
+    $("jBar").style.width = failed ? "0%" : "100%";
+    $("jPct").textContent = failed ? "Didn't start" : stopped ? "Stopped" : "Done";
+    $("jTitle").textContent = failed ? "Job didn't start" : stopped ? "Job stopped" : "Finished!";
     $("jTime").textContent = lastJob && lastJob.elapsed != null ? "took " + mmss(lastJob.elapsed + (Date.now() - lastJob.at) / 1000) : "";
-    $("jHint").textContent = stopped ? "" : "Wait a few seconds for smoke to clear before opening the lid.";
-    if (!stopped) msg($("startMsg"), "ok", ic("check") + "Job finished.");
+    $("jHint").textContent = failed ? "See the message on the right." : stopped ? "" : "Wait a few seconds for smoke to clear before opening the lid.";
+    if (!stopped && !failed) msg($("startMsg"), "ok", ic("check") + "Job finished.");
     doneTimer = setTimeout(() => { card.classList.add("hidden"); $("facts").classList.remove("hidden"); }, 20000);
     stopped = false; lastJob = null;
   }
@@ -769,12 +786,16 @@ $("mYes").onclick = async () => {
   $("modal").classList.add("hidden");
   try {
     $("bStart").disabled = true; $("goNote").textContent = "Starting…"; stopped = false;
-    const started = await api("/api/start", { settings: settings() });
-    if (!started.job) wasBusy = true;  // accepted but already done (short job): show it as finished
-    msg($("startMsg"), "ok", ic("flame") + (practice ? "Practice run started. Progress is on the left." : "Lasering! Progress is on the left. Stay here."));
+    shownStartError = null;
+    await api("/api/start", { settings: settings() });
+    wasBusy = true;
+    msg($("startMsg"), "ok", ic("flame") + (practice ? "Practice run: preparing, then it starts. Progress is on the left." : "Preparing, then the laser starts. Progress is on the left. Stay here."));
     checks.forEach(c => { c.classList.remove("on"); c.querySelector("input").checked = false; });
     await poll();
-  } catch (e) { msg($("startMsg"), "err", ic("alert") + e.message); await poll(); }
+  } catch (e) {
+    msg($("startMsg"), "err", ic("alert") + e.message + (e.ble ? " Don't press START twice: the job may already be preparing." : ""));
+    await poll();
+  }
 };
 $("bStop").onclick = async () => {
   try { await api("/api/stop", {}); stopped = true; msg($("startMsg"), "warn", ic("stopsq") + "Stopped."); poll(); }
