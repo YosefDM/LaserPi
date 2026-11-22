@@ -1,0 +1,15 @@
+[Unit]
+Description=Laser control web page
+After=network.target meerk40t.service
+
+[Service]
+User=yosef
+WorkingDirectory=/home/yosef/laserweb
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+Environment=PORT=80
+ExecStart=/home/yosef/mk-venv/bin/python /home/yosef/laserweb/app.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

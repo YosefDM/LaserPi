@@ -1,0 +1,14 @@
+[Unit]
+Description=Bluetooth bridge for the laser page
+After=bluetooth.service laserweb.service
+Requires=bluetooth.service
+
+[Service]
+ExecStartPre=/usr/sbin/rfkill unblock bluetooth
+ExecStartPre=/bin/sh -c 'sleep 2; bluetoothctl power on || true'
+ExecStart=/home/yosef/mk-venv/bin/python /usr/local/bin/laserble.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

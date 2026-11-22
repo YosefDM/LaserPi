@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+pi/laserweb/index.html
+*.zip
+# secrets: never commit
+*.pem
+/etc/
+cloudflared/*.json
+webcmd.pass

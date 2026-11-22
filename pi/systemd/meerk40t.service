@@ -1,0 +1,14 @@
+[Unit]
+Description=MeerK40t laser software (no screen)
+After=network.target
+
+[Service]
+User=yosef
+WorkingDirectory=/home/yosef
+ExecStartPre=+/bin/sh -c 'nft delete table inet laserpi 2>/dev/null; nft -f /etc/laserpi.nft'
+ExecStart=/home/yosef/mk-venv/bin/meerk40t -z -d -e "consoleserver -p 2323"
+Restart=always
+RestartSec=20
+
+[Install]
+WantedBy=multi-user.target

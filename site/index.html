@@ -1,0 +1,713 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Laser</title>
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#24211d">
+<link rel="icon" href="/icon-192.png">
+<style>
+  @font-face { font-family: "Lexend"; src: url("/static/lexend.ttf") format("truetype"); font-weight: 100 900; font-display: swap; }
+  :root {
+    --ply: #f3e7d3; --ply2: #e8d6b8; --paper: #fffdf8; --ink: #24211d; --soft: #6d665c; --edge: #e4d5ba;
+    --cut: #e0302b; --line: #1d5fe0; --fill: #1b1b1b; --go: #1f8a4c; --stop: #d1221c; --amber: #f2a71b;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; color: var(--ink); font-family: "Lexend", "Trebuchet MS", "Segoe UI", sans-serif; font-size: 16px; line-height: 1.45;
+    background: var(--ply);
+    background-image: repeating-linear-gradient(90deg, rgba(160,120,70,.05) 0 2px, transparent 2px 38px), repeating-linear-gradient(90deg, rgba(160,120,70,.04) 0 1px, transparent 1px 11px);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .i { width: 1em; height: 1em; vertical-align: -0.14em; flex: none; }
+  button { font: inherit; color: inherit; }
+
+  /* ---------- top bar ---------- */
+  .top { flex: none; background: var(--ink); color: #fff; padding: 10px 18px; display: flex; align-items: center; gap: 8px; }
+  .logo { font-weight: 800; font-size: 20px; letter-spacing: 2px; display: flex; align-items: center; gap: 8px; margin-right: auto; }
+  .top .stop { margin-left: 10px; }
+  .logo i { width: 12px; height: 12px; border-radius: 50%; background: var(--cut); box-shadow: 0 0 12px var(--cut); display: inline-block; }
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; }
+  .chip { font-size: 13.5px; padding: 6px 12px; border-radius: 999px; background: #3b3732; display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+  .chip b { width: 9px; height: 9px; border-radius: 50%; background: #8a8378; display: inline-block; }
+  .chip.ok b { background: #3ddc84; } .chip.bad b { background: #ff5a4f; } .chip.busy b { background: var(--amber); animation: pulse 1s infinite; }
+  @keyframes pulse { 50% { opacity: .3; } }
+  .stop { background: var(--stop); color: #fff; border: 0; border-radius: 14px; padding: 12px 30px; font-size: 20px; font-weight: 900; letter-spacing: 3px; cursor: pointer; box-shadow: 0 4px 0 #7d1410; display: flex; align-items: center; gap: 10px; }
+  .stop:active { transform: translateY(3px); box-shadow: 0 1px 0 #7d1410; }
+  .stop .i { width: 20px; height: 20px; fill: #fff; }
+
+  /* ---------- layout ---------- */
+  .app { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; padding: clamp(10px, 2.4vh, 20px) 22px clamp(12px, 2.6vh, 22px); max-width: 1500px; width: 100%; margin: 0 auto; }
+  .pane { background: var(--paper); border: 1.5px solid var(--edge); border-radius: 20px; box-shadow: 0 6px 0 var(--ply2); min-height: 0; display: flex; flex-direction: column; }
+
+  /* ---------- left: bed ---------- */
+  .left { padding: 20px 22px; gap: 14px; }
+  .left h3 { margin: 0; font-size: 17px; display: flex; align-items: center; gap: 8px; }
+  .left h3 span { color: var(--soft); font-weight: 500; font-size: 14px; }
+  .bedbox { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; container-type: size; }
+  .bed { position: relative; width: min(100cqw, 150cqh); aspect-ratio: 600 / 400; background: #2b2926; border-radius: 12px; overflow: hidden;
+         background-image: linear-gradient(rgba(255,255,255,.07) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.07) 1px, transparent 1px); background-size: 8.333% 12.5%; }
+  .bed .mat { position: absolute; left: 0; top: 0; background: #e9d3ae; box-shadow: 0 0 0 2px #fff8; }
+  .bed img { position: absolute; left: 0; top: 0; }
+  .pin { position: absolute; left: 0; top: 0; z-index: 3; font-size: 12.5px; font-weight: 700; color: var(--ink); background: var(--amber); padding: 5px 9px; border-radius: 0 0 10px 0; display: flex; gap: 5px; align-items: center; }
+  .empty { position: absolute; inset: 0; display: grid; place-items: center; color: #b9b0a2; text-align: center; font-size: 15px; }
+  .empty .i { width: 40px; height: 40px; display: block; margin: 0 auto 8px; }
+  .dims { position: absolute; right: 10px; bottom: 8px; font-size: 12px; color: #9c9488; }
+  .facts { flex: none; display: flex; gap: 10px; flex-wrap: wrap; min-height: 40px; }
+  .fact { background: #fff; border: 1.5px solid var(--edge); border-radius: 11px; padding: 7px 13px; font-weight: 600; font-size: 15px; display: flex; gap: 7px; align-items: center; }
+  .fact.good { border-color: #9ad3ad; background: #ecf8f0; color: #145c33; }
+  .fact.badf { border-color: #f6b9b4; background: #ffe7e5; color: #8c1510; }
+
+  /* ---------- right: steps ---------- */
+  .right { padding: 0; overflow: hidden; }
+  .tabs { flex: none; display: grid; grid-template-columns: repeat(4, 1fr); border-bottom: 1.5px solid var(--edge); }
+  .tab { border: 0; background: none; padding: clamp(7px, 1.6vh, 14px) 6px clamp(6px, 1.4vh, 12px); font-size: 14.5px; font-weight: 700; color: var(--soft); cursor: pointer; border-bottom: 3px solid transparent; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  .tab .n { width: 26px; height: 26px; border-radius: 8px; background: var(--ply); display: grid; place-items: center; font-size: 14px; }
+  .tab.on { color: var(--ink); border-bottom-color: var(--ink); }
+  .tab.on .n { background: var(--ink); color: #fff; }
+  .tab.done .n { background: var(--go); color: #fff; }
+  .tab:disabled { opacity: .4; cursor: default; }
+  .panel { flex: 1; min-height: 0; overflow-y: auto; padding: clamp(12px, 2.6vh, 22px) 24px 8px; display: none; }
+  .panel.on { display: flex; flex-direction: column; gap: clamp(8px, 1.9vh, 16px); animation: fade .25s ease; }
+  @keyframes fade { from { opacity: 0; transform: translateX(8px); } }
+  .panel h2 { margin: 0; font-size: 22px; }
+  .panel .sub { margin: -10px 0 0; color: var(--soft); font-size: 15px; }
+  .navrow { flex: none; display: flex; justify-content: space-between; gap: 12px; padding: clamp(8px, 1.6vh, 14px) 24px clamp(10px, 2vh, 18px); border-top: 1.5px solid var(--edge); }
+  .navbtn { border: 2px solid var(--ink); background: #fff; border-radius: 12px; padding: 11px 22px; font-weight: 700; font-size: 16px; cursor: pointer; display: flex; align-items: center; gap: 6px; }
+  .navbtn.fwd { background: var(--ink); color: #fff; margin-left: auto; }
+  .navbtn:disabled { opacity: .35; cursor: default; }
+
+  /* step 1 */
+  .upload { display: flex; align-items: center; gap: 16px; padding: 18px 20px; border-radius: 16px; background: var(--ink); color: #fff; cursor: pointer; }
+  .upload:active { transform: scale(.985); }
+  .upload input { display: none; }
+  .upload .big { font-size: 19px; font-weight: 700; }
+  .upload .small { opacity: .75; font-size: 14px; }
+  .upload > .i { width: 34px; height: 34px; }
+  .label { font-weight: 800; font-size: 12px; letter-spacing: 1.5px; text-transform: uppercase; color: var(--soft); margin-bottom: -6px; }
+  .codes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .code { border-radius: 14px; overflow: hidden; border: 2px solid var(--edge); background: #fff; }
+  .code .pic { background: #e9d3ae; display: grid; place-items: center; padding: 8px 0 4px; }
+  .code .pic svg { width: 100%; max-width: 116px; height: auto; max-height: clamp(44px, 8.5vh, 78px); }
+  .code .txt { padding: 9px 11px 11px; }
+  .code .name { font-weight: 800; font-size: 16px; display: flex; align-items: center; gap: 6px; }
+  .code .what { font-size: 13.5px; color: var(--soft); margin-top: 3px; line-height: 1.35; }
+  .code.cut { border-color: var(--cut); } .code.cut .name { color: var(--cut); }
+  .code.line { border-color: var(--line); } .code.line .name { color: var(--line); }
+  .code.fill { border-color: var(--fill); }
+  .tips { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .tip { display: flex; flex-direction: column; gap: 6px; background: #fff; border: 1.5px solid var(--edge); border-radius: 12px; padding: 11px 12px; font-size: 14px; line-height: 1.35; }
+  .tip .i { width: 22px; height: 22px; color: var(--soft); }
+
+  /* step 2 */
+  .op { border-radius: 14px; border: 2px solid var(--edge); background: #fff; padding: clamp(7px, 1.2vh, 11px) 14px clamp(8px, 1.3vh, 12px); }
+  .op.Cut { border-color: var(--cut); } .op.Engrave { border-color: var(--line); } .op.Raster, .op.Image { border-color: var(--fill); }
+  .ophead { display: flex; align-items: center; gap: 8px; font-weight: 800; font-size: 16px; }
+  .op.Cut .ophead { color: var(--cut); } .op.Engrave .ophead { color: var(--line); }
+  .ophead small { font-weight: 500; color: var(--soft); font-size: 13.5px; }
+  .ophead .val { margin-left: auto; color: var(--ink); font-size: 20px; font-weight: 800; }
+  .ophead .val span { font-size: 13px; font-weight: 500; color: var(--soft); }
+  input[type=range] { flex: 1; min-width: 0; height: 28px; margin: 0; accent-color: var(--ink); }
+  .sl { display: flex; align-items: center; gap: 10px; margin-top: 4px; font-size: 12.5px; color: var(--soft); font-weight: 600; white-space: nowrap; }
+  .oprow { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-top: 4px; }
+  .preset { border: 1.5px solid var(--edge); background: var(--paper); border-radius: 999px; padding: 6px 12px; font-size: 13.5px; font-weight: 600; cursor: pointer; }
+  .preset:active { transform: scale(.96); }
+  .times { margin-left: auto; display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; }
+  .stepbtn { width: 34px; height: 34px; border-radius: 10px; border: 0; background: var(--ink); color: #fff; font-size: 20px; font-weight: 700; cursor: pointer; }
+  .pcount { font-size: 20px; font-weight: 800; min-width: 18px; text-align: center; }
+  .power { display: flex; gap: 12px; align-items: center; background: #fff2d6; border: 2px solid #f3d08a; border-radius: 14px; padding: clamp(8px, 1.3vh, 12px) 14px; font-size: 14px; line-height: 1.35; }
+  .power > .i { width: 24px; height: 24px; color: #9a6400; }
+  .power .t { display: block; font-weight: 700; font-size: 15.5px; }
+
+  /* step 3 */
+  .bigbtns { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .bigbtn { border-radius: 16px; padding: clamp(12px, 2.6vh, 22px) 14px; font-size: 18px; font-weight: 700; cursor: pointer; background: #fff; border: 2px solid var(--ink); display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; }
+  .bigbtn > .i { width: 32px; height: 32px; }
+  .bigbtn small { font-weight: 500; font-size: 13.5px; color: var(--soft); }
+  .bigbtn.dark { background: var(--ink); color: #fff; } .bigbtn.dark small { color: #cfc8bc; }
+  .bigbtn:active { transform: scale(.98); }
+  .howto { display: grid; gap: 10px; }
+  .howto div { display: flex; gap: 12px; align-items: center; background: #fff; border: 1.5px solid var(--edge); border-radius: 12px; padding: 11px 14px; font-size: 15px; }
+  .howto b.n { width: 26px; height: 26px; border-radius: 8px; background: var(--ink); color: #fff; display: grid; place-items: center; flex: none; font-size: 14px; }
+
+  /* step 4 */
+  .checks { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .check { display: flex; align-items: center; gap: 12px; border: 2px solid var(--edge); border-radius: 13px; padding: clamp(8px, 1.4vh, 12px) 14px; cursor: pointer; background: #fff; user-select: none; transition: background .15s, border-color .15s; font-size: 15px; }
+  .check.wide { grid-column: 1 / -1; }
+  .check input { display: none; }
+  .check > .i { width: 24px; height: 24px; color: var(--soft); }
+  .check .box { margin-left: auto; width: 28px; height: 28px; border-radius: 8px; border: 2.5px solid #bdb2a0; display: grid; place-items: center; color: #fff; flex: none; }
+  .check .box .i { display: none; width: 18px; height: 18px; stroke-width: 3.5; }
+  .check.on { background: #ecf8f0; border-color: var(--go); }
+  .check.on > .i { color: var(--go); }
+  .check.on .box { background: var(--go); border-color: var(--go); }
+  .check.on .box .i { display: block; }
+  .gobtn { width: 100%; border: 0; border-radius: 16px; padding: clamp(12px, 2vh, 18px); font-size: 22px; font-weight: 800; background: var(--go); color: #fff; cursor: pointer; box-shadow: 0 5px 0 #145c33; display: flex; align-items: center; justify-content: center; gap: 10px; }
+  .gobtn .i { fill: #fff; }
+  .gobtn:disabled { background: #b7ae9f; box-shadow: 0 5px 0 #968c7c; cursor: not-allowed; }
+  .gonote { text-align: center; color: var(--soft); font-size: 14px; margin-top: -6px; }
+
+  /* messages */
+  .upload.busy { pointer-events: none; opacity: .92; }
+  .prog { padding: 12px 16px 13px; border-radius: 14px; background: #efe7da; }
+  .prog .bar { height: 12px; border-radius: 999px; background: #ddd2c1; overflow: hidden; position: relative; }
+  .prog .bar i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; border-radius: 999px; background: var(--line); transition: width .15s linear; }
+  .prog.wait .bar i { width: 100% !important; transition: none; background: repeating-linear-gradient(-45deg, var(--line) 0 14px, #5a8cf0 14px 28px); background-size: 40px 40px; animation: stripes .8s linear infinite; }
+  @keyframes stripes { to { background-position: 40px 0; } }
+  .prog .pt { display: flex; justify-content: space-between; gap: 10px; margin-top: 8px; font-size: 14.5px; font-weight: 600; color: var(--ink); }
+  .prog .pt span:last-child { color: var(--soft); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .prog .steps { display: flex; gap: 6px; margin-top: 8px; font-size: 12.5px; color: var(--soft); }
+  .prog .steps b { font-weight: 600; padding: 3px 9px; border-radius: 999px; background: #e3d9c8; }
+  .prog .steps b.on { background: var(--line); color: #fff; } .prog .steps b.done { background: #cfe9d8; color: #145c33; }
+  .msg { padding: 11px 14px; border-radius: 12px; font-size: 15px; display: none; font-weight: 500; }
+  .msg .i { margin-right: 6px; }
+  .msg.err { display: block; background: #ffe7e5; color: #8c1510; border: 1.5px solid #f6b9b4; }
+  .msg.ok { display: block; background: #e4f6ea; color: #145c33; border: 1.5px solid #b4e2c4; }
+  .msg.warn { display: block; background: #fff2d6; color: #7a4a00; border: 1.5px solid #f3d08a; }
+
+  /* modal */
+  .modal { position: fixed; inset: 0; background: rgba(20,18,15,.6); z-index: 40; display: grid; place-items: center; padding: 20px; }
+  .modal .box2 { background: var(--paper); border-radius: 20px; padding: 30px 28px; max-width: 420px; width: 100%; text-align: center; }
+  .modal .big .i { width: 48px; height: 48px; color: var(--cut); }
+  .modal h3 { margin: 6px 0 8px; font-size: 24px; }
+  .modal p { color: var(--soft); margin: 0 0 20px; }
+  .modal .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .modal button { border: 0; border-radius: 14px; padding: 15px; font-size: 18px; font-weight: 700; cursor: pointer; }
+  .hidden { display: none !important; }
+  .chip.btn { cursor: pointer; border: 0; color: #fff; font: inherit; font-size: 13.5px; }
+  .chip.mode { font-weight: 700; padding: 6px 14px; }
+  .chip.mode.practice { background: #4a3f22; color: #ffd98a; } .chip.mode.practice b { background: var(--amber); }
+  .chip.mode.real { background: #5a1d18; color: #ffd0cb; } .chip.mode.real b { background: #ff5a4f; }
+  .chip.mode .i { width: 15px; height: 15px; }
+  .modal .box2 .pill { display: inline-block; margin: -2px 0 14px; padding: 4px 12px; border-radius: 999px; font-size: 13.5px; font-weight: 700; background: #fbeed0; color: #7a5410; }
+  .modal .box2 .pill.real { background: #fde3e0; color: #8c1510; }
+  .connect { position: fixed; inset: 0; z-index: 50; background: rgba(36,33,29,.94); display: grid; place-items: center; padding: 20px; }
+  .connect .card { background: var(--paper); border-radius: 22px; padding: 34px 30px; max-width: 440px; width: 100%; text-align: center; }
+  .connect .bt { width: 64px; height: 64px; border-radius: 18px; background: #e8f0ff; color: var(--line); display: grid; place-items: center; margin: 0 auto 14px; }
+  .connect .bt .i { width: 34px; height: 34px; }
+  .connect h3 { margin: 0 0 6px; font-size: 24px; }
+  .connect p { margin: 0 0 22px; color: var(--soft); }
+  .connect .go2 { width: 100%; border: 0; border-radius: 14px; padding: 16px; font-size: 19px; font-weight: 800; background: var(--line); color: #fff; cursor: pointer; display: flex; gap: 10px; align-items: center; justify-content: center; }
+  .connect .go2:disabled { opacity: .6; }
+  .connect .err { margin-top: 14px; color: #8c1510; font-size: 14.5px; min-height: 20px; }
+  .connect .hint { margin-top: 10px; font-size: 13.5px; color: var(--soft); }
+
+  @media (max-height: 880px) {
+    .panel h2, .panel .sub, .label { display: none; }
+    .tip { flex-direction: row; align-items: center; padding: 8px 10px; }
+    .bigbtn small { display: none; }
+    .howto { gap: 7px; }
+    .code .what, .tip { font-size: 13px; }
+    .howto div { padding: 8px 12px; }
+    .top { padding: 7px 18px; } .stop { padding: 9px 24px; }
+    .tab { padding: 5px 6px; flex-direction: row; justify-content: center; gap: 8px; } .tab .n { width: 22px; height: 22px; font-size: 13px; }
+    .navrow { padding: 7px 24px 9px; } .navbtn { padding: 8px 18px; }
+  }
+  /* narrow or portrait screens: stack and allow scrolling */
+  @media (max-width: 900px), (orientation: portrait) {
+    body { overflow: auto; height: auto; }
+    .app { grid-template-columns: 1fr; }
+    .left { min-height: 300px; } .bedbox { container-type: normal; } .bed { width: 100%; }
+    .chips { display: none; }
+    .codes, .tips { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="i-ruler" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.41 2.41 0 0 1 0-3.4l2.6-2.6a2.41 2.41 0 0 1 3.4 0Z"/><path d="m14.5 12.5 2-2"/><path d="m11.5 9.5 2-2"/><path d="m8.5 6.5 2-2"/><path d="m17.5 15.5 2-2"/></symbol><symbol id="i-corner" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17V7h10"/><path d="M17 17 7 7"/></symbol><symbol id="i-frame" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></symbol><symbol id="i-pin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></symbol><symbol id="i-dial" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></symbol><symbol id="i-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></symbol><symbol id="i-drop" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z"/></symbol><symbol id="i-fan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.827 16.379a6.082 6.082 0 0 1-8.618-7.002l5.412 1.45a6.082 6.082 0 0 1 7.002-8.618l-1.45 5.412a6.082 6.082 0 0 1 8.618 7.002l-5.412-1.45a6.082 6.082 0 0 1-7.002 8.618l1.45-5.412Z"/><path d="M12 12v.01"/></symbol><symbol id="i-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol><symbol id="i-person" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><polyline points="16 11 18 13 22 9"/></symbol><symbol id="i-flame" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></symbol><symbol id="i-cut" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><path d="M8.12 8.12 12 12"/><path d="M20 4 8.12 15.88"/><circle cx="6" cy="18" r="3"/><path d="M14.8 14.8 20 20"/></symbol><symbol id="i-line" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.376 3.622a1 1 0 0 1 3.002 3.002L7.368 18.635a2 2 0 0 1-.855.506l-2.872.838a.5.5 0 0 1-.62-.62l.838-2.872a2 2 0 0 1 .506-.854z"/></symbol><symbol id="i-fill" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m19 11-8-8-8.6 8.6a2 2 0 0 0 0 2.8l5.2 5.2c.8.8 2 .8 2.8 0L19 11Z"/><path d="m5 2 5 5"/><path d="M2 13h15"/><path d="M22 20a2 2 0 1 1-4 0c0-1.6 1.7-2.4 2-4 .3 1.6 2 2.4 2 4Z"/></symbol><symbol id="i-image" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></symbol><symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></symbol><symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol><symbol id="i-alert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol><symbol id="i-play" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3"/></symbol><symbol id="i-stopsq" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="5" y="5" rx="2"/></symbol><symbol id="i-left" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></symbol><symbol id="i-right" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></symbol><symbol id="i-size" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 3 3 21"/><path d="M21 3h-6"/><path d="M21 3v6"/><path d="M3 21h6"/><path d="M3 21v-6"/></symbol><symbol id="i-upload" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></symbol><symbol id="i-bt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 7 10 10-5 5V2l5 5L7 17"/></symbol><symbol id="i-swap" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4 3 8l4 4"/><path d="M3 8h14"/><path d="m17 20 4-4-4-4"/><path d="M21 16H7"/></symbol><symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></symbol></svg>
+<header class="top">
+  <div class="logo"><i></i>LASER</div>
+  <button class="chip btn hidden" id="cBt"><b></b><span>Bluetooth</span></button>
+  <div class="chips">
+    <span class="chip" id="cSoft"><b></b><span>Pi…</span></span>
+    <span class="chip" id="cLaser"><b></b><span>Laser…</span></span>
+    <span class="chip" id="cJob"><b></b><span>Job…</span></span>
+  </div>
+  <button class="chip btn mode hidden" id="cMode"><b></b><span>Practice mode</span><svg class="i"><use href="#i-swap"/></svg></button>
+  <button class="stop" id="bStop"><svg class="i"><use href="#i-stopsq"/></svg>STOP</button>
+</header>
+
+<div class="app">
+  <!-- LEFT: the bed -->
+  <section class="pane left">
+    <h3>The laser bed <span>seen from above</span></h3>
+    <div class="bedbox">
+      <div class="bed" id="bed">
+        <span class="pin"><svg class="i"><use href="#i-pin"/></svg>Laser starts here</span>
+        <div class="empty" id="empty"><div><svg class="i"><use href="#i-image"/></svg>Your design will show up here</div></div>
+        <div class="mat hidden" id="mat"></div><img id="prev" class="hidden" alt="Your design">
+        <span class="dims">600 × 400 mm</span>
+      </div>
+    </div>
+    <div class="facts" id="facts"></div>
+  </section>
+
+  <!-- RIGHT: one step at a time -->
+  <section class="pane right">
+    <nav class="tabs">
+      <button class="tab on" data-p="1"><span class="n">1</span>Design</button>
+      <button class="tab" data-p="2" disabled><span class="n">2</span>Speed</button>
+      <button class="tab" data-p="3" disabled><span class="n">3</span>Place</button>
+      <button class="tab" data-p="4" disabled><span class="n">4</span>Go</button>
+    </nav>
+
+    <div class="panel on" data-p="1">
+      <h2>Pick your design</h2>
+      <label class="upload">
+        <input type="file" id="file" accept=".svg,image/svg+xml">
+        <svg class="i"><use href="#i-upload"/></svg>
+        <div><div class="big" id="upBig">Tap to choose a file</div><div class="small" id="upSmall">An SVG file from Infinite Design</div></div>
+      </label>
+      <div class="prog hidden" id="upProg">
+        <div class="bar"><i id="upBar"></i></div>
+        <div class="pt"><span id="upStage">Sending to the Pi</span><span id="upPct">0%</span></div>
+        <div class="steps"><b id="st1">1 Send</b><b id="st2">2 Read design</b><b id="st3">3 Done</b></div>
+      </div>
+      <div class="msg" id="upMsg"></div>
+      <div class="label">The colour tells the laser what to do</div>
+      <div class="codes">
+        <div class="code cut">
+          <div class="pic"><svg viewBox="0 0 130 86"><rect x="8" y="14" width="96" height="62" rx="4" fill="#c9a676"/><rect x="8" y="10" width="96" height="62" rx="4" fill="#e3c597"/><circle cx="56" cy="41" r="19" fill="#2b2926"/><circle cx="56" cy="41" r="19" fill="none" stroke="#e0302b" stroke-width="3"/><g transform="translate(86 34) rotate(18)"><circle r="19" fill="#e3c597" stroke="#b8925f" stroke-width="1.5"/><circle r="19" fill="none" stroke="#e0302b" stroke-width="3" stroke-dasharray="4 3"/></g></svg></div>
+          <div class="txt"><div class="name"><svg class="i"><use href="#i-cut"/></svg>CUT</div><div class="what">Red line. Cuts all the way through.</div></div>
+        </div>
+        <div class="code line">
+          <div class="pic"><svg viewBox="0 0 130 86"><rect x="17" y="14" width="96" height="62" rx="4" fill="#c9a676"/><rect x="17" y="10" width="96" height="62" rx="4" fill="#e3c597"/><path d="M34 56 C 48 20, 64 64, 78 30 S 100 40, 98 26" fill="none" stroke="#7a4b1c" stroke-width="2.5" stroke-linecap="round"/></svg></div>
+          <div class="txt"><div class="name"><svg class="i"><use href="#i-line"/></svg>LINE</div><div class="what">Blue line. Draws a line on top.</div></div>
+        </div>
+        <div class="code fill">
+          <div class="pic"><svg viewBox="0 0 130 86"><rect x="17" y="14" width="96" height="62" rx="4" fill="#c9a676"/><rect x="17" y="10" width="96" height="62" rx="4" fill="#e3c597"/><path d="M65 20 l7 14 15 2 -11 10 3 15 -14 -7 -14 7 3 -15 -11 -10 15 -2z" fill="#5a3714"/></svg></div>
+          <div class="txt"><div class="name"><svg class="i"><use href="#i-fill"/></svg>FILL</div><div class="what">Black shape or text. Burns in the area.</div></div>
+        </div>
+      </div>
+      <div class="tips">
+        <div class="tip"><svg class="i"><use href="#i-ruler"/></svg><span>Units set to <b>mm</b>, real size</span></div>
+        <div class="tip"><svg class="i"><use href="#i-corner"/></svg><span>Draw at the <b>top-left</b> of the page</span></div>
+        <div class="tip"><svg class="i"><use href="#i-frame"/></svg><span>Max <b>600 × 400 mm</b></span></div>
+      </div>
+    </div>
+
+    <div class="panel" data-p="2">
+      <h2>Pick the speed</h2>
+            <div id="ops" style="display:grid;gap:clamp(7px, 1.3vh, 12px)"></div>
+      <div class="power"><svg class="i"><use href="#i-dial"/></svg>
+        <div><span class="t">Power is set on the machine's panel, not here.</span>Start at 30–40%. Don't go above 70%.</div></div>
+    </div>
+
+    <div class="panel" data-p="3">
+      <h2>Place your material</h2>
+      <div class="howto">
+        <div><b class="n">1</b>Lay the material on the bed.</div>
+        <div><b class="n">2</b>Push it into the <b>top-left corner</b>.</div>
+        <div><b class="n">3</b>Tap <b>Show outline</b> and watch the head.</div>
+      </div>
+      <div class="bigbtns">
+        <button class="bigbtn dark" id="bOutline"><svg class="i"><use href="#i-eye"/></svg>Show outline<small>Head traces a box. Laser stays OFF.</small></button>
+        <button class="bigbtn" id="bHome"><svg class="i"><use href="#i-corner"/></svg>Back to corner<small>Moves the head to the start.</small></button>
+      </div>
+      <div class="msg" id="posMsg"></div>
+    </div>
+
+    <div class="panel" data-p="4">
+      <h2>Safety check, then GO</h2>
+      <div class="checks">
+        <label class="check"><input type="checkbox"><svg class="i"><use href="#i-drop"/></svg><span>Water pump on</span><span class="box"><svg class="i"><use href="#i-check"/></svg></span></label>
+        <label class="check"><input type="checkbox"><svg class="i"><use href="#i-fan"/></svg><span>Exhaust fan on</span><span class="box"><svg class="i"><use href="#i-check"/></svg></span></label>
+        <label class="check"><input type="checkbox"><svg class="i"><use href="#i-lock"/></svg><span>Lid closed</span><span class="box"><svg class="i"><use href="#i-check"/></svg></span></label>
+        <label class="check"><input type="checkbox"><svg class="i"><use href="#i-dial"/></svg><span>Power set on machine</span><span class="box"><svg class="i"><use href="#i-check"/></svg></span></label>
+        <label class="check wide"><input type="checkbox"><svg class="i"><use href="#i-person"/></svg><span>I'm staying here till it's done</span><span class="box"><svg class="i"><use href="#i-check"/></svg></span></label>
+      </div>
+      <button class="gobtn" id="bStart" disabled><svg class="i"><use href="#i-play"/></svg>START</button>
+      <div class="gonote" id="goNote">Tick all 5 to unlock START</div>
+      <div class="msg" id="startMsg"></div>
+    </div>
+
+    <div class="navrow">
+      <button class="navbtn" id="bBack"><svg class="i"><use href="#i-left"/></svg>Back</button>
+      <button class="navbtn fwd" id="bNext" disabled>Next<svg class="i"><use href="#i-right"/></svg></button>
+    </div>
+  </section>
+</div>
+
+<div class="connect hidden" id="connect">
+  <div class="card">
+    <div class="bt"><svg class="i"><use href="#i-bt"/></svg></div>
+    <h3 id="cTitle">Connect to the laser</h3>
+    <p id="cText">Stand near the laser. Tap the button, then pick <b>LaserPi</b> from the list.</p>
+    <button class="go2" id="bConnect"><svg class="i"><use href="#i-bt"/></svg>Connect</button>
+    <div class="err" id="cErr"></div>
+    <div class="hint">Bluetooth and Location need to be turned on on this tablet.</div>
+  </div>
+</div>
+
+<div class="modal hidden" id="modeModal">
+  <div class="box2">
+    <div class="big"><svg class="i" id="mmIcon"><use href="#i-flame"/></svg></div>
+    <h3 id="mmTitle">Switch to real mode?</h3>
+    <p id="mmText"></p>
+    <div class="row">
+      <button id="mmNo" style="background:#e9e1d3">Cancel</button>
+      <button id="mmYes" style="color:#fff">Switch</button>
+    </div>
+    <div class="err" id="mmErr" style="margin-top:12px;color:#8c1510;font-size:14.5px;min-height:18px"></div>
+  </div>
+</div>
+
+<div class="modal hidden" id="modal">
+  <div class="box2">
+    <div class="big"><svg class="i"><use href="#i-flame"/></svg></div>
+    <h3>Start the laser?</h3>
+    <div class="pill" id="mPill">Practice mode</div>
+    <p id="mText">Stay next to the machine the whole time. Hit STOP if anything looks wrong.</p>
+    <div class="row">
+      <button id="mNo" style="background:#e9e1d3">Cancel</button>
+      <button id="mYes" style="background:var(--go);color:#fff">Start</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const ic = (n) => `<svg class="i"><use href="#i-${n}"/></svg>`;
+const KIND = {
+  Cut:     { icon: "cut", name: "CUT", what: "red lines", min: 1, max: 100, start: 10, slow: "Deeper", fast: "Lighter",
+             presets: [["Cardboard", 15], ["Thin wood", 10], ["3 mm wood", 6]], more: "Not through? Try 2" },
+  Engrave: { icon: "line", name: "LINE", what: "blue lines", min: 1, max: 140, start: 25, slow: "Darker", fast: "Lighter",
+             presets: [["Dark", 15], ["Normal", 25], ["Light", 40]], more: "" },
+  Raster:  { icon: "fill", name: "FILL", what: "black shapes", min: 10, max: 500, start: 200, slow: "Darker", fast: "Lighter",
+             presets: [["Dark", 120], ["Normal", 200], ["Light", 320]], more: "" },
+  Image:   { icon: "image", name: "PICTURE", what: "pictures", min: 10, max: 500, start: 200, slow: "Darker", fast: "Lighter",
+             presets: [["Dark", 120], ["Normal", 200], ["Light", 320]], more: "" },
+};
+const saved = (k) => { try { return JSON.parse(localStorage.getItem("laser_" + k) || "null"); } catch (e) { return null; } };
+const save = (k, v) => { try { localStorage.setItem("laser_" + k, JSON.stringify(v)); } catch (e) {} };
+const msg = (el, kind, html) => { el.className = "msg " + kind; el.innerHTML = html; };
+const unmsg = (el) => { el.className = "msg"; el.innerHTML = ""; };
+
+// ---------- talking to the Pi: direct (on the home network) or over Bluetooth
+const BLE_MODE = !/(\.local$|^localhost$|^\d+\.\d+\.\d+\.\d+$)/.test(location.hostname);
+const SVC = "7e2a0001-5a1e-4c3b-9f1a-6c6173657270", RXU = "7e2a0002-5a1e-4c3b-9f1a-6c6173657270", TXU = "7e2a0003-5a1e-4c3b-9f1a-6c6173657270";
+let ble = null, dev = null, pending = null, rxBuf = [], queue = Promise.resolve(), localUrl = null;
+
+async function gz(str) {
+  const cs = new CompressionStream("gzip"), w = cs.writable.getWriter();
+  w.write(new TextEncoder().encode(str)); w.close();
+  return new Uint8Array(await new Response(cs.readable).arrayBuffer());
+}
+function onNotify(e) {
+  const v = new Uint8Array(e.target.value.buffer.slice(e.target.value.byteOffset, e.target.value.byteOffset + e.target.value.byteLength));
+  if (v[0] & 2) rxBuf = [];
+  for (let k = 1; k < v.length; k++) rxBuf.push(v[k]);
+  if (!(v[0] & 1)) {
+    const p = pending; pending = null;
+    try { const msg = JSON.parse(new TextDecoder().decode(new Uint8Array(rxBuf))); p && p.resolve(msg); }
+    catch (err) { p && p.reject(new Error("Message got garbled over Bluetooth. Try again.")); }
+    rxBuf = [];
+  }
+}
+async function bleOpen() {
+  const srv = await dev.gatt.connect();
+  const s = await srv.getPrimaryService(SVC);
+  const rx = await s.getCharacteristic(RXU), tx = await s.getCharacteristic(TXU);
+  tx.addEventListener("characteristicvaluechanged", onNotify);
+  await tx.startNotifications();
+  ble = { rx, tx, chunk: 180 };
+  btChip(); refresh();
+}
+async function bleConnect() {
+  if (!dev) {
+    dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [SVC] }, { namePrefix: "LaserPi" }, { namePrefix: "laserpi" }], optionalServices: [SVC] });
+    dev.addEventListener("gattserverdisconnected", () => { ble = null; btChip(); showConnect(true); });
+  }
+  await bleOpen();
+}
+function bleSend(obj, onProgress) {
+  const run = async () => {
+    if (!ble) throw new Error("Not connected to the laser. Tap Connect at the top.");
+    const data = await gz(JSON.stringify(obj));
+    const answer = new Promise((resolve, reject) => {
+      pending = { resolve, reject };
+      setTimeout(() => { if (pending) { pending = null; reject(new Error("The laser didn't answer. Try again.")); } }, 40000);
+    });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        for (let i = 0; i < data.length; i += ble.chunk) {
+          const part = data.slice(i, i + ble.chunk), last = i + ble.chunk >= data.length;
+          const pkt = new Uint8Array(part.length + 1);
+          pkt[0] = (i === 0 ? 2 : 0) | (last ? 0 : 1); pkt.set(part, 1);
+          await ble.rx.writeValueWithResponse(pkt);
+          if (onProgress) onProgress(Math.min(i + ble.chunk, data.length), data.length);
+        }
+        if (onProgress) onProgress(-1, data.length);
+        break;
+      } catch (e) {
+        if (attempt === 0 && ble && ble.chunk > 19) { ble.chunk = 19; continue; }
+        pending = null; throw new Error("Lost the Bluetooth connection. Tap Connect and try again.");
+      }
+    }
+    return answer;
+  };
+  const p = queue.then(run, run); queue = p.catch(() => {}); return p;
+}
+function xhrUpload(path, fd, onProgress) {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open("POST", path);
+    x.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded, e.total); };
+    x.upload.onload = () => onProgress(-1, 0);
+    x.onload = () => {
+      let j = {}; try { j = JSON.parse(x.responseText); } catch (e) {}
+      if (x.status >= 400) reject(new Error(j.error || "Something went wrong. Try again.")); else resolve(j);
+    };
+    x.onerror = () => reject(new Error("Couldn't reach the Pi. Try again."));
+    x.send(fd);
+  });
+}
+async function api(path, body, onProgress) {
+  if (!BLE_MODE && onProgress && body instanceof FormData) return xhrUpload(path, body, onProgress);
+  if (!BLE_MODE) {
+    const opts = body instanceof FormData ? { method: "POST", body } :
+                 body !== undefined ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {};
+    const r = await fetch(path, opts);
+    let j = {}; try { j = await r.json(); } catch (e) {}
+    if (!r.ok) throw new Error(j.error || "Something went wrong. Try again.");
+    return j;
+  }
+  let req;
+  if (body instanceof FormData) { const f = body.get("file"); req = { method: "POST", path, svg: await f.text(), name: f.name }; }
+  else if (body !== undefined) req = { method: "POST", path, json: body };
+  else req = { method: "GET", path };
+  const r = await bleSend(req, onProgress);
+  if (r.status >= 400) throw new Error((r.body && r.body.error) || "Something went wrong. Try again.");
+  return r.body;
+}
+function btChip() {
+  if (!BLE_MODE) return;
+  const c = $("cBt"); c.classList.remove("hidden");
+  c.className = "chip btn " + (ble ? "ok" : "bad");
+  c.querySelector("span").textContent = ble ? "Tablet linked to Pi" : "Tablet not linked. Tap";
+}
+function showConnect(lost) {
+  if (!BLE_MODE) return;
+  $("connect").classList.remove("hidden");
+  $("cTitle").textContent = lost ? "Connection lost" : "Connect to the laser";
+  $("cErr").textContent = "";
+  if (!navigator.bluetooth) {
+    $("cText").innerHTML = "This browser can't use Bluetooth. Open this page in <b>Chrome</b>.";
+    $("bConnect").disabled = true;
+  }
+}
+async function doConnect() {
+  $("bConnect").disabled = true; $("cErr").textContent = "";
+  try { await bleConnect(); $("connect").classList.add("hidden"); }
+  catch (e) {
+    $("cErr").textContent = /cancel/i.test(e.message) || e.name === "NotFoundError" ? "No laser picked. Make sure the Pi is on, then try again." : "Couldn't connect: " + e.message;
+  }
+  $("bConnect").disabled = false;
+}
+
+// ---------- status chips
+function chip(id, state, text) { const c = $(id); c.className = "chip " + state; c.querySelector("span").textContent = text; }
+async function refresh() {
+  if (BLE_MODE && !ble) { chip("cLaser", "", "Laser: ?"); chip("cSoft", "", "Pi: ?"); chip("cJob", "", "Job: ?"); return; }
+  try {
+    const s = await api("/api/status");
+    chip("cLaser", s.laser ? "ok" : "bad", s.laser ? "Laser plugged in" : "Laser not plugged in");
+    chip("cSoft", s.software ? "ok" : "busy", s.software ? "Pi ready" : "Pi starting up…");
+    chip("cJob", s.busy ? "busy" : "", s.busy ? "Job running now" : "No job running");
+    showMode(s.practice);
+  } catch (e) { chip("cSoft", "bad", BLE_MODE ? "Pi not answering" : "Can't reach the Pi"); }
+}
+setInterval(refresh, 3000); refresh();
+
+// ---------- step navigation
+let step = 1, loaded = false;
+const tabs = [...document.querySelectorAll(".tab")], panels = [...document.querySelectorAll(".panel")];
+function go(n) {
+  step = n;
+  tabs.forEach(t => { const p = +t.dataset.p; t.classList.toggle("on", p === n); t.classList.toggle("done", loaded && p < n); t.disabled = p > 1 && !loaded; });
+  panels.forEach(p => p.classList.toggle("on", +p.dataset.p === n));
+  $("bBack").style.visibility = n === 1 ? "hidden" : "visible";
+  $("bNext").style.visibility = n === 4 ? "hidden" : "visible";
+  $("bNext").disabled = !loaded;
+}
+tabs.forEach(t => t.onclick = () => go(+t.dataset.p));
+$("bBack").onclick = () => go(Math.max(1, step - 1));
+$("bNext").onclick = () => go(Math.min(4, step + 1));
+go(1);
+
+// ---------- upload
+$("file").addEventListener("change", async () => {
+  const f = $("file").files[0]; if (!f) return;
+  $("upBig").textContent = f.name; $("upSmall").textContent = "Uploading… keep this screen open";
+  unmsg($("upMsg"));
+  const up = document.querySelector(".upload"); up.classList.add("busy");
+  const prog = $("upProg"), t0 = Date.now(); let waitTimer = null;
+  const kb = (n) => n < 1024 ? n + " B" : (n / 1024).toFixed(n < 10240 ? 1 : 0) + " KB";
+  const steps = (n) => ["st1", "st2", "st3"].forEach((id, k) => { $(id).className = k + 1 < n ? "done" : k + 1 === n ? "on" : ""; });
+  prog.classList.remove("hidden", "wait"); $("upBar").style.width = "0%"; steps(1);
+  $("upStage").textContent = "Sending to the Pi"; $("upPct").textContent = "0%";
+  let lastRead = 0; try { lastRead = +localStorage.getItem("laser_readtime") || 0; } catch (e) {}
+  let tRead = 0, eta = null;
+  const secs = (n) => n < 1.5 ? "about 1s" : "about " + Math.round(n) + "s";
+  const onProgress = (sent, total) => {
+    if (sent >= 0) {
+      const pct = Math.round(sent / total * 100), el = (Date.now() - t0) / 1000;
+      $("upBar").style.width = pct + "%";
+      if (el > 0.4 && sent > 0) {
+        const left = (total - sent) / (sent / el) + (lastRead || 2);
+        eta = eta === null ? left : eta * 0.7 + left * 0.3;
+      }
+      $("upPct").textContent = `${pct}%  ·  ${kb(sent)} of ${kb(total)}` + (eta !== null ? `  ·  ${secs(eta)} left` : "");
+    } else if (!waitTimer) {
+      tRead = Date.now(); prog.classList.add("wait"); steps(2);
+      $("upStage").textContent = "The Pi is reading your design";
+      const tick = () => {
+        const el = (Date.now() - tRead) / 1000;
+        $("upPct").textContent = lastRead && el < lastRead + 1 ? `${secs(Math.max(lastRead - el, 0.5))} left` : `${Math.round(el)}s… still working`;
+      };
+      tick(); waitTimer = setInterval(tick, 500);
+    }
+  };
+  const done = () => { clearInterval(waitTimer); up.classList.remove("busy"); };
+  const fd = new FormData(); fd.append("file", f);
+  if (localUrl) URL.revokeObjectURL(localUrl);
+  localUrl = URL.createObjectURL(f);
+  try {
+    const j = await api("/api/upload", fd, onProgress);
+    if (tRead) try { localStorage.setItem("laser_readtime", ((Date.now() - tRead) / 1000).toFixed(1)); } catch (e) {}
+    done(); prog.classList.remove("wait"); $("upBar").style.width = "100%"; steps(4);
+    $("upStage").textContent = "Done"; $("upPct").textContent = ((Date.now() - t0) / 1000).toFixed(1) + "s";
+    setTimeout(() => prog.classList.add("hidden"), 1800);
+    loaded = true;
+    $("upSmall").textContent = "Loaded. Tap to pick a different file";
+    preview(j.size); buildOps(j.ops); go(1);
+    msg($("upMsg"), "ok", ic("check") + "Design loaded. Check it on the left, then tap Next.");
+  } catch (e) {
+    done(); prog.classList.add("hidden");
+    loaded = false; go(1);
+    $("upSmall").textContent = "Tap to try another file";
+    msg($("upMsg"), "err", ic("alert") + e.message);
+  }
+  $("file").value = "";
+});
+
+function preview(size) {
+  const img = $("prev"), mat = $("mat"), facts = $("facts");
+  $("empty").classList.add("hidden"); img.classList.remove("hidden"); mat.classList.remove("hidden");
+  img.src = BLE_MODE ? localUrl : "/api/design.svg?t=" + Date.now();
+  if (size) {
+    const [w, h] = size, pw = Math.min(w, 600) / 6 + "%", ph = Math.min(h, 400) / 4 + "%";
+    [img, mat].forEach(el => { el.style.width = pw; el.style.height = ph; });
+    const fits = w <= 600 && h <= 400, tiny = w < 5 || h < 5;
+    facts.innerHTML = `<div class="fact">${ic("size")}${Math.round(w)} × ${Math.round(h)} mm</div>` +
+      (fits && !tiny ? `<div class="fact good">${ic("check")}Fits on the bed</div>` : "") +
+      (!fits ? `<div class="fact badf">${ic("x")}Too big. Max is 600 × 400 mm.</div>` : "") +
+      (tiny ? `<div class="fact badf">${ic("x")}Very tiny. Were units set to mm?</div>` : "");
+  } else {
+    [img, mat].forEach(el => { el.style.width = "40%"; el.style.height = "auto"; });
+    facts.innerHTML = `<div class="fact badf">${ic("alert")}Couldn't read the size. Not to scale.</div>`;
+  }
+}
+
+function buildOps(ops) {
+  const box = $("ops"); box.innerHTML = "";
+  ops.forEach(op => {
+    const k = KIND[op.kind] || KIND.Engrave, prev = saved(op.kind) || {};
+    const speed = prev.speed ?? k.start, passes = prev.passes ?? 1;
+    const el = document.createElement("div"); el.className = "op " + op.kind;
+    el.dataset.index = op.index; el.dataset.kind = op.kind;
+    el.innerHTML = `
+      <div class="ophead">${ic(k.icon)} ${k.name} <small>${k.what}</small><span class="val"><b class="sv">${speed}</b> <span>mm/s</span></span></div>
+      <div class="sl"><span>${ic("left")} ${k.slow}</span><input type="range" min="${k.min}" max="${k.max}" step="1" value="${speed}"><span>${k.fast} ${ic("right")}</span></div>
+      
+      <div class="oprow">${k.presets.map(([n, v]) => `<button class="preset" data-v="${v}">${n}</button>`).join("")}
+        <span class="times" title="${k.more}">Times <button class="stepbtn" data-d="-1">−</button><span class="pcount">${passes}</span><button class="stepbtn" data-d="1">+</button></span></div>`;
+    const range = el.querySelector("input"), sv = el.querySelector(".sv"), pc = el.querySelector(".pcount");
+    const store = () => save(op.kind, { speed: +range.value, passes: +pc.textContent });
+    range.oninput = () => { sv.textContent = range.value; store(); };
+    el.querySelectorAll(".preset").forEach(b => b.onclick = () => { range.value = b.dataset.v; sv.textContent = range.value; store(); });
+    el.querySelectorAll(".stepbtn").forEach(b => b.onclick = () => { pc.textContent = Math.max(1, Math.min(5, +pc.textContent + +b.dataset.d)); store(); });
+    box.appendChild(el);
+  });
+}
+const settings = () => [...document.querySelectorAll(".op")].map(el => ({
+  index: +el.dataset.index, kind: el.dataset.kind, speed: +el.querySelector("input").value, passes: +el.querySelector(".pcount").textContent }));
+
+// ---------- position
+$("bOutline").onclick = async () => {
+  try { await api("/api/outline", {}); msg($("posMsg"), "ok", ic("eye") + "Watch the head. It's tracing the outline with the laser off."); }
+  catch (e) { msg($("posMsg"), "err", ic("alert") + e.message); }
+};
+$("bHome").onclick = async () => {
+  try { await api("/api/home", {}); msg($("posMsg"), "ok", ic("corner") + "Going back to the corner."); }
+  catch (e) { msg($("posMsg"), "err", ic("alert") + e.message); }
+};
+
+// ---------- safety + start
+const checks = [...document.querySelectorAll(".check")];
+checks.forEach(c => c.querySelector("input").addEventListener("change", () => {
+  c.classList.toggle("on", c.querySelector("input").checked);
+  const n = checks.filter(x => x.classList.contains("on")).length;
+  $("bStart").disabled = n < checks.length;
+  $("goNote").textContent = n < checks.length ? `Tick all ${checks.length} to unlock START (${n}/${checks.length})` : "Ready when you are.";
+}));
+$("bStart").onclick = () => $("modal").classList.remove("hidden");
+$("mNo").onclick = () => $("modal").classList.add("hidden");
+$("mYes").onclick = async () => {
+  $("modal").classList.add("hidden");
+  try {
+    await api("/api/start", { settings: settings() });
+    msg($("startMsg"), "ok", ic("flame") + "Lasering! Stay here. Hit STOP if anything looks wrong.");
+    checks.forEach(c => { c.classList.remove("on"); c.querySelector("input").checked = false; });
+    $("bStart").disabled = true; $("goNote").textContent = "Next job? Tick the checks again.";
+  } catch (e) { msg($("startMsg"), "err", ic("alert") + e.message); }
+};
+$("bStop").onclick = async () => {
+  try { await api("/api/stop", {}); msg($("startMsg"), "warn", ic("stopsq") + "Stopped."); refresh(); }
+  catch (e) { alert((BLE_MODE && !ble ? "Not connected to the laser. " : "Couldn't reach the Pi. ") + "Turn the machine's power switch OFF."); }
+};
+// ---------- practice / real mode
+let practice = null;
+function showMode(p) {
+  practice = !!p;
+  const c = $("cMode"); c.classList.remove("hidden", "practice", "real"); c.classList.add(practice ? "practice" : "real");
+  c.querySelector("span").textContent = practice ? "Practice mode" : "REAL mode";
+  $("mPill").className = "pill" + (practice ? "" : " real");
+  $("mPill").textContent = practice ? "Practice mode: the laser won't fire" : "REAL mode: the laser will fire";
+  $("mText").textContent = practice
+    ? "This is a pretend run to try things out. Nothing gets burned."
+    : "Stay next to the machine the whole time. Hit STOP if anything looks wrong.";
+}
+$("cMode").onclick = () => {
+  if (practice === null) return;
+  const toReal = practice;
+  $("mmTitle").textContent = toReal ? "Switch to REAL mode?" : "Switch to practice mode?";
+  $("mmText").textContent = toReal
+    ? "In real mode, START makes the laser fire for real. Only switch when the laser is set up: water pump running, fan on, lid closed."
+    : "In practice mode, START does a pretend run. The laser won't fire, so you can try settings safely.";
+  $("mmIcon").innerHTML = `<use href="#i-${toReal ? "flame" : "shield"}"/>`;
+  $("mmIcon").style.color = toReal ? "var(--cut)" : "var(--go)";
+  $("mmYes").textContent = toReal ? "Go REAL" : "Go practice";
+  $("mmYes").style.background = toReal ? "var(--cut)" : "var(--go)";
+  $("mmErr").textContent = "";
+  $("modeModal").classList.remove("hidden");
+};
+$("mmNo").onclick = () => $("modeModal").classList.add("hidden");
+$("mmYes").onclick = async () => {
+  $("mmYes").disabled = true; $("mmErr").textContent = "";
+  try { const r = await api("/api/mode", { practice: !practice }); showMode(r.practice); $("modeModal").classList.add("hidden"); }
+  catch (e) { $("mmErr").textContent = e.message; }
+  $("mmYes").disabled = false;
+};
+
+$("bConnect").onclick = doConnect;
+$("cBt").onclick = () => { if (!ble) { if (dev) doConnect(); else showConnect(false); } };
+if (BLE_MODE) {
+  btChip(); showConnect(false);
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+}
+</script>
+</body>
+</html>
