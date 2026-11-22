@@ -53,7 +53,7 @@ Deploy `site/` to Cloudflare Pages (zip it, then upload under Create deployment)
 
 ```
 python3 -m venv ~/mk-venv && ~/mk-venv/bin/pip install meerk40t pyusb pillow flask bless
-~/mk-venv/bin/pip install ./pi/mk-plugin
+~/mk-venv/bin/pip install ./pi/mk-plugin     # then: sudo systemctl restart meerk40t
 sudo cp pi/system/97-k40-laser.rules /etc/udev/rules.d/
 sudo cp pi/system/laserpi.nft /etc/
 sudo cp pi/webcmd/webcmd.py pi/ble/laserble.py /usr/local/bin/

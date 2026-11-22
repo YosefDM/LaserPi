@@ -93,7 +93,8 @@ def practice_mode():
     return c.get(dev, "mock", fallback="False") == "True"
 
 
-LAST_INFO = [None]  # last answer from the jobinfo plugin
+LAST_INFO = [None]   # last good answer from the jobinfo plugin
+LAST_BUSY = [False]  # last known "a job is running", for when MeerK40t is busy with something else
 
 
 def job_info(fresh=False):
@@ -102,20 +103,25 @@ def job_info(fresh=False):
         return LAST_INFO[0]  # don't queue status checks behind a long upload
     txt = mk("jobinfo", settle=0.3, limit=3)
     lines = [l for l in txt.splitlines() if "JOBINFO " in l]
-    if not lines:
-        return None
-    try:
-        LAST_INFO[0] = json.loads(lines[-1].split("JOBINFO ", 1)[1])
-    except ValueError:
-        return None
-    return LAST_INFO[0]
+    info = None
+    if lines:
+        try:
+            info = json.loads(lines[-1].split("JOBINFO ", 1)[1])
+        except ValueError:
+            info = None
+    if info is not None and not isinstance(info.get("jobs"), list):
+        info = None  # plugin reported an error
+    LAST_INFO[0] = info
+    return info
 
 
 def job_running():
+    if MK_LOCK.locked():
+        info = LAST_INFO[0]  # never wait behind an upload: answer from the last check
+        return bool(info["jobs"]) if info is not None else LAST_BUSY[0]
     info = job_info()
-    if info is not None:
-        return bool(info.get("jobs"))
-    return _job_running()
+    LAST_BUSY[0] = bool(info["jobs"]) if info is not None else _job_running()
+    return LAST_BUSY[0]
 
 
 def job_progress(info):
@@ -251,9 +257,8 @@ def status():
     busy, job = False, None
     if alive:
         try:
-            info = job_info()
-            busy = bool(info.get("jobs")) if info is not None else _job_running()
-            job = job_progress(info)
+            busy = job_running()
+            job = job_progress(LAST_INFO[0]) if busy else None
         except OSError:
             alive = False
     return jsonify(software=alive, laser=laser_plugged_in(), busy=busy, job=job,
@@ -328,18 +333,21 @@ def start():
     if problems:
         return jsonify(error=problems[0], problems=problems), 409
     apply_settings((request.get_json(silent=True) or {}).get("settings"))
-    mk("burn", settle=1.0)
-    for _ in range(10):  # make sure the job really made it into the laser's queue
+    out = mk("burn", settle=1.0)
+    if "Spooled Plan" in out:  # MeerK40t accepted the job (it may already be done if it was short)
         info = job_info(fresh=True)
-        if info and info.get("jobs"):
-            return jsonify(ok=True, job=job_progress(info))
-        time.sleep(0.5)
-    return jsonify(error="The laser software didn't take the job. Press START again."), 500
+        return jsonify(ok=True, job=job_progress(info))
+    info = job_info(fresh=True)
+    if info and info.get("jobs"):
+        return jsonify(ok=True, job=job_progress(info))
+    return jsonify(error="The Pi couldn't confirm the job started. Look at the laser before "
+                         "doing anything, and don't press START twice."), 500
 
 
-@app.get("/api/preflight")
-def preflight_route():
-    return jsonify(problems=preflight())
+@app.errorhandler(OSError)
+def mk_unreachable(e):
+    """MeerK40t went away mid-request: answer in JSON so the page can show a real message."""
+    return jsonify(error="The Pi's laser software isn't answering. Wait a minute and try again."), 503
 
 
 @app.post("/api/stop")

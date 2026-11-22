@@ -158,6 +158,7 @@
   .job .jbar { height: 14px; border-radius: 999px; background: #3b3732; overflow: hidden; margin: 11px 0 8px; }
   .job .jbar i { display: block; height: 100%; width: 0; border-radius: 999px; background: linear-gradient(90deg, #ff5a3c, #ffb03a); transition: width .5s linear; }
   .job.done .jbar i { background: #3ddc84; }
+  .job.indet .jbar i { width: 100% !important; opacity: .35; }
   .job .jn { display: flex; justify-content: space-between; gap: 10px; font-size: 14.5px; font-variant-numeric: tabular-nums; }
   .job .jn b { font-size: 18px; }
   .job .jhint { margin-top: 6px; font-size: 13px; opacity: .7; }
@@ -541,7 +542,7 @@ async function doConnect() {
 // ---------- status chips
 function chip(id, state, text) { const c = $(id); c.className = "chip " + state; c.querySelector("span").textContent = text; }
 async function refresh() {
-  if (BLE_MODE && !ble) { chip("cLaser", "", "Laser: ?"); chip("cSoft", "", "Pi: ?"); chip("cJob", "", "Job: ?"); return; }
+  if (BLE_MODE && !ble) { chip("cLaser", "", "Laser: ?"); chip("cSoft", "", "Pi: ?"); chip("cJob", "", "Job: ?"); sysState = null; updateSys(); return; }
   try {
     const s = await api("/api/status");
     chip("cLaser", s.laser ? "ok" : "bad", s.laser ? "Laser plugged in" : "Laser not plugged in");
@@ -552,10 +553,13 @@ async function refresh() {
     sysState = s; updateSys(); showJob(s);
   } catch (e) { chip("cSoft", "bad", BLE_MODE ? "Pi not answering" : "Can't reach the Pi"); sysState = null; updateSys(); }
 }
-let pollTimer = null;
+let pollTimer = null, polling = false, pollAgain = false;
 async function poll() {
+  if (polling) { pollAgain = true; return; }  // a check is already running: just run one more after it
+  polling = true; clearTimeout(pollTimer);
+  try { await refresh(); } finally { polling = false; }
+  if (pollAgain) { pollAgain = false; return poll(); }
   clearTimeout(pollTimer);
-  await refresh();
   pollTimer = setTimeout(poll, sysState && sysState.busy ? 1500 : 3000);
 }
 
@@ -596,22 +600,23 @@ let jobView = null, wasBusy = false, lastJob = null, stopped = false, doneTimer 
 const mmss = (t) => { t = Math.max(0, Math.round(t)); return Math.floor(t / 60) + ":" + String(t % 60).padStart(2, "0"); };
 function showJob(s) {
   const card = $("job");
-  if (s.busy && s.job) {
-    clearTimeout(doneTimer); stopped = false;
-    jobView = { ...s.job, at: Date.now() }; lastJob = jobView;
+  if (s.busy) {
+    clearTimeout(doneTimer);
     card.classList.remove("hidden", "done"); $("facts").classList.add("hidden");
     $("jTitle").textContent = s.practice ? "Practice run…" : "Lasering…";
     $("jMode").textContent = s.practice ? "Practice" : "REAL"; $("jMode").className = "pill" + (s.practice ? "" : " real");
     $("jHint").textContent = s.practice ? "Pretend run. The laser isn't firing." : "Stay next to the machine. Press STOP if anything looks wrong.";
-    tickJob();
+    if (s.job) { card.classList.remove("indet"); jobView = { ...s.job, at: Date.now() }; lastJob = jobView; tickJob(); }
+    else { card.classList.add("indet"); jobView = null; $("jPct").textContent = "Working…"; $("jTime").textContent = "No time estimate right now"; }
   } else if (wasBusy && !s.busy) {
-    jobView = null; card.classList.add("done");
+    jobView = null; card.classList.remove("indet"); card.classList.add("done");
     $("jBar").style.width = "100%"; $("jPct").textContent = stopped ? "Stopped" : "Done";
     $("jTitle").textContent = stopped ? "Job stopped" : "Finished!";
     $("jTime").textContent = lastJob && lastJob.elapsed != null ? "took " + mmss(lastJob.elapsed + (Date.now() - lastJob.at) / 1000) : "";
     $("jHint").textContent = stopped ? "" : "Wait a few seconds for smoke to clear before opening the lid.";
     if (!stopped) msg($("startMsg"), "ok", ic("check") + "Job finished.");
     doneTimer = setTimeout(() => { card.classList.add("hidden"); $("facts").classList.remove("hidden"); }, 20000);
+    stopped = false; lastJob = null;
   }
   wasBusy = !!s.busy;
 }
@@ -763,15 +768,16 @@ $("mNo").onclick = () => $("modal").classList.add("hidden");
 $("mYes").onclick = async () => {
   $("modal").classList.add("hidden");
   try {
-    $("bStart").disabled = true; $("goNote").textContent = "Starting…";
-    await api("/api/start", { settings: settings() });
+    $("bStart").disabled = true; $("goNote").textContent = "Starting…"; stopped = false;
+    const started = await api("/api/start", { settings: settings() });
+    if (!started.job) wasBusy = true;  // accepted but already done (short job): show it as finished
     msg($("startMsg"), "ok", ic("flame") + (practice ? "Practice run started. Progress is on the left." : "Lasering! Progress is on the left. Stay here."));
     checks.forEach(c => { c.classList.remove("on"); c.querySelector("input").checked = false; });
     await poll();
   } catch (e) { msg($("startMsg"), "err", ic("alert") + e.message); await poll(); }
 };
 $("bStop").onclick = async () => {
-  try { stopped = true; await api("/api/stop", {}); msg($("startMsg"), "warn", ic("stopsq") + "Stopped."); poll(); }
+  try { await api("/api/stop", {}); stopped = true; msg($("startMsg"), "warn", ic("stopsq") + "Stopped."); poll(); }
   catch (e) { alert((BLE_MODE && !ble ? "Not connected to the laser. " : "Couldn't reach the Pi. ") + "Turn the machine's power switch OFF."); }
 };
 // ---------- practice / real mode
