@@ -1,7 +1,7 @@
 // Keeps the laser page working in the garage with no internet.
 // Page: network first (gets updates when online), falls back to the saved copy.
 // Font and icons: saved copy first.
-const CACHE = "laser-v12";
+const CACHE = "laser-v13";
 const FILES = ["/", "/manifest.json", "/static/lexend.ttf", "/icon-192.png", "/icon-512.png"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener("activate", (e) => {
@@ -11,6 +11,7 @@ self.addEventListener("activate", (e) => {
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== "GET" || url.origin !== location.origin) return;
+  if (url.pathname.startsWith("/api/")) return;  // live answers from the Pi: never from the cache
   const isPage = e.request.mode === "navigate" || url.pathname === "/" || url.pathname === "/index.html";
   if (isPage) {
     e.respondWith(

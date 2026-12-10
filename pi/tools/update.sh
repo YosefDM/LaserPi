@@ -34,6 +34,7 @@ install -m 644 site/index.html "$WEB/index.html"
 sudo install -m 755 pi/ble/laserble.py /usr/local/bin/laserble.py
 sudo install -m 644 pi/systemd/meerk40t.service pi/systemd/laserweb.service pi/systemd/laserble.service /etc/systemd/system/
 sudo systemctl daemon-reload
+sudo bash pi/tools/setup-hotspot.sh   # the Pi's own Wi-Fi for when there's no home Wi-Fi (keeps its password)
 
 echo "Restarting the laser software…"
 sudo systemctl restart meerk40t laserweb laserble

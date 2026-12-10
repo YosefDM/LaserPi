@@ -248,6 +248,9 @@
   .connect .bt .i { width: 34px; height: 34px; }
   .connect h3 { margin: 0 0 6px; font-size: 24px; }
   .connect p { margin: 0 0 22px; color: var(--soft); }
+  .connect .local { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--edge); font-size: 14.5px; color: var(--soft); text-align: left; }
+  .connect .local a { color: var(--line); font-weight: 700; }
+  .connect .go2.alt { background: #fff; color: var(--ink); border: 2px solid var(--edge); margin-top: 10px; }
   .connect .go2 { width: 100%; border: 0; border-radius: 14px; padding: 16px; font-size: 19px; font-weight: 800; background: var(--line); color: #fff; cursor: pointer; display: flex; gap: 10px; align-items: center; justify-content: center; }
   .connect .go2:disabled { opacity: .6; }
   .connect .err { margin-top: 14px; color: #8c1510; font-size: 14.5px; min-height: 20px; }
@@ -419,7 +422,11 @@
     <p id="cText">Stand near the laser. Tap the button, then pick <b>LaserPi</b> from the list.</p>
     <button class="go2" id="bConnect"><svg class="i"><use href="#i-bt"/></svg>Connect</button>
     <div class="err" id="cErr"></div>
-    <div class="hint">Bluetooth and Location need to be turned on on this tablet.</div>
+    <button class="go2 alt hidden" id="bLogin"><svg class="i"><use href="#i-redo"/></svg>Sign in again</button>
+    <div class="hint" id="btHint">Bluetooth and Location need to be turned on on this tablet.</div>
+    <div class="local" id="localLinks">No internet and no Bluetooth? Connect the tablet to the <b>LaserPi</b> Wi-Fi, then
+      <a href="http://10.42.0.1/">open the laser page from the Pi</a>. On your home Wi-Fi without internet:
+      <a href="http://laserpi.local/">laserpi.local</a>.</div>
     <div class="hint" id="verHint"></div>
   </div>
 </div>
@@ -518,8 +525,11 @@ function toast(html, bad) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.add("hidden"), bad ? 7000 : 4000);
 }
 
-// ---------- talking to the Pi: direct (on the home network) or over Bluetooth
-const BLE_MODE = !/(\.local$|^localhost$|^\d+\.\d+\.\d+\.\d+$)/.test(location.hostname);
+// ---------- talking to the Pi: Wi-Fi first (over the internet, or straight from the Pi), Bluetooth as backup
+// ON_PI: this page was opened straight from the Pi (its own Wi-Fi, or the home network): always Wi-Fi.
+const ON_PI = /(\.local$|^localhost$|^\d+\.\d+\.\d+\.\d+$)/.test(location.hostname);
+let BLE_MODE = !ON_PI;  // until the Wi-Fi check below says otherwise
+let wifiFails = 0;
 const SVC = "7e2a0001-5a1e-4c3b-9f1a-6c6173657270", RXU = "7e2a0002-5a1e-4c3b-9f1a-6c6173657270", TXU = "7e2a0003-5a1e-4c3b-9f1a-6c6173657270";
 let ble = null, dev = null, pending = null, rxBuf = [], queue = Promise.resolve(), localUrl = null;
 
@@ -633,21 +643,53 @@ async function api(path, body, onProgress) {
   return r.body;
 }
 function btChip() {
-  if (!BLE_MODE) return;
   const c = $("cBt"); c.classList.remove("hidden");
+  if (!BLE_MODE) { c.className = "chip btn ok"; c.querySelector("span").textContent = "Wi-Fi link"; return; }
   c.className = "chip btn " + (ble ? "ok" : "bad");
-  c.querySelector("span").textContent = ble ? "Tablet linked to Pi" : "Tablet not linked. Tap";
+  c.querySelector("span").textContent = ble ? "Bluetooth link" : "Not linked. Tap";
 }
-function showConnect(lost) {
+function showConnect(lost, why) {
   if (!BLE_MODE) return;
   $("connect").classList.remove("hidden");
-  $("cTitle").textContent = lost ? "Connection lost" : "Connect to the laser";
+  $("cTitle").textContent = why === "login" ? "Sign in to use Wi-Fi" : why === "wifi" ? "Lost the Wi-Fi link" : lost ? "Connection lost" : "Connect to the laser";
+  $("cText").innerHTML = why === "login" ? "Your sign-in ran out. Sign in again to use Wi-Fi, or connect over Bluetooth for now."
+    : why === "wifi" ? "The tablet can't reach the Pi over the internet. Connect over <b>Bluetooth</b> instead: stand near the laser and pick <b>LaserPi</b>."
+    : "Stand near the laser. Tap the button, then pick <b>LaserPi</b> from the list.";
+  $("bLogin").classList.toggle("hidden", why !== "login");
   $("cErr").textContent = "";
   if (!navigator.bluetooth) {
-    $("cText").innerHTML = "This browser can't use Bluetooth. Open this page in <b>Chrome</b>.";
+    $("cText").innerHTML += " <b>This browser can't use Bluetooth</b>: open this page in Chrome, or use the Pi's own Wi-Fi below.";
     $("bConnect").disabled = true;
   }
 }
+$("bLogin").onclick = () => location.reload();
+
+// Does the Pi answer over Wi-Fi? true, false, or "login" (the Cloudflare sign-in ran out)
+async function wifiAnswers(ms) {
+  try {
+    const r = await fetch("/api/status", { cache: "no-store", redirect: "manual", signal: AbortSignal.timeout(ms) });
+    if (r.type === "opaqueredirect") return "login";
+    if (!r.ok) return false;
+    const j = await r.json();
+    return "software" in j;
+  } catch (e) { return false; }
+}
+function useWifi(back) {
+  BLE_MODE = false; wifiFails = 0;
+  $("connect").classList.add("hidden");
+  if (dev && dev.gatt.connected) { try { dev.gatt.disconnect(); } catch (e) {} }
+  ble = null; btChip();
+  if (back) toast(ic("check") + "Back on Wi-Fi.");
+  poll();
+}
+function useBle(why) {
+  BLE_MODE = true; btChip(); showConnect(false, why);
+}
+// While on Bluetooth, keep checking whether Wi-Fi works again, and switch back when it does.
+setInterval(async () => {
+  if (!BLE_MODE || ON_PI || pending) return;
+  if (await wifiAnswers(3000) === true) useWifi(true);
+}, 20000);
 // When the tablet's screen turns off, Android often drops the Bluetooth link without telling
 // the page. So when the page comes back, check the link, and reconnect by itself if it's gone.
 let hiddenAt = 0;
@@ -687,7 +729,15 @@ async function refresh() {
     sysState = s; updateSys(); showJob(s); showBanner(s);
     if (!recentChecked) { recentChecked = true; loadRecentList(); }
     if (s.start_error && s.start_error !== shownStartError) { shownStartError = s.start_error; msg($("startMsg"), "err", ic("alert") + s.start_error); }
-  } catch (e) { chip("cSoft", "bad", BLE_MODE ? "Pi not answering" : "Can't reach the Pi"); sysState = null; updateSys(); }
+    if (!BLE_MODE) wifiFails = 0;
+  } catch (e) {
+    chip("cSoft", "bad", BLE_MODE ? "Pi not answering" : "Can't reach the Pi"); sysState = null; updateSys();
+    // Wi-Fi stopped working: after a few tries, offer Bluetooth (not on the page opened straight from the Pi)
+    if (!BLE_MODE && !ON_PI && ++wifiFails >= 3) {
+      const why = await wifiAnswers(4000);
+      if (why === true) wifiFails = 0; else useBle(why === "login" ? "login" : "wifi");
+    }
+  }
 }
 let pollTimer = null, polling = false, pollAgain = false, shownStartError = null, recentChecked = false;
 
@@ -1195,11 +1245,14 @@ $("mmYes").onclick = async () => {
 };
 
 $("bConnect").onclick = doConnect;
-$("cBt").onclick = () => { if (!ble) { if (dev) doConnect(); else showConnect(false); } };
-if (BLE_MODE) {
-  btChip(); showConnect(false);
-  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
-}
+$("cBt").onclick = () => { if (BLE_MODE && !ble) { if (dev) doConnect(); else showConnect(false); } };
+$("localLinks").classList.toggle("hidden", ON_PI);
+if (location.protocol === "https:" && "serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+(async () => {
+  if (ON_PI) { btChip(); return; }
+  const w = await wifiAnswers(4000);
+  if (w === true) useWifi(false); else useBle(w === "login" ? "login" : null);
+})();
 </script>
 </body>
 </html>

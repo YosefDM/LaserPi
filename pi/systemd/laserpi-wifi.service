@@ -1,0 +1,7 @@
+[Unit]
+Description=Use the Pi's own Wi-Fi (LaserPi) when the home Wi-Fi isn't there
+After=NetworkManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/laserpi-wifi-fallback
