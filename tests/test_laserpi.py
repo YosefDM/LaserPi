@@ -125,3 +125,56 @@ class SetupFiles(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BoardPackets(unittest.TestCase):
+    """The plugin must not send half-written commands padded with F while a job is being written."""
+
+    def setUp(self):
+        import types
+        self.mods = {k: sys.modules.get(k) for k in ("meerk40t", "meerk40t.lihuiyu", "meerk40t.lihuiyu.controller")}
+        ctl = types.ModuleType("meerk40t.lihuiyu.controller")
+        ctl.PACKET_SIZE = 30
+
+        class LihuiyuController:
+            def write(self, data):
+                return self
+
+            def _extract_packet_from_buffer(self, buffer):
+                n = min(30, len(buffer))
+                return buffer[:n] + b"F" * (30 - n), n, None, True
+        ctl.LihuiyuController = LihuiyuController
+        sys.modules["meerk40t"] = types.ModuleType("meerk40t")
+        sys.modules["meerk40t.lihuiyu"] = types.ModuleType("meerk40t.lihuiyu")
+        sys.modules["meerk40t.lihuiyu"].controller = ctl
+        sys.modules["meerk40t.lihuiyu.controller"] = ctl
+        sys.path.insert(0, os.path.join(ROOT, "pi", "mk-plugin"))
+        import laserpi_mk
+        laserpi_mk._patch_lihuiyu()
+        self.c = LihuiyuController()
+
+    def tearDown(self):
+        for k, v in self.mods.items():
+            if v is None:
+                sys.modules.pop(k, None)
+            else:
+                sys.modules[k] = v
+
+    def test_holds_short_piece_while_writing(self):
+        self.c.write(b"LaMd")
+        self.assertEqual(self.c._extract_packet_from_buffer(b"LaMd")[:2], (b"", 0))
+
+    def test_full_packet_goes_at_once(self):
+        self.c.write(b"x")
+        self.assertEqual(self.c._extract_packet_from_buffer(b"a" * 40)[1], 30)
+
+    def test_stop_and_line_ends_go_at_once(self):
+        self.c.write(b"x")
+        self.assertEqual(self.c._extract_packet_from_buffer(b"I*\n")[1], 3)
+        self.assertEqual(self.c._extract_packet_from_buffer(b"FNSE-")[1], 5)
+
+    def test_short_piece_goes_once_writing_stops(self):
+        import laserpi_mk
+        self.c._laserpi_last_write = 0
+        self.assertEqual(self.c._extract_packet_from_buffer(b"LaMd")[1], 4)
+        self.assertTrue(laserpi_mk._HOLD_SECS < 1)
