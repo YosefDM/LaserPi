@@ -126,6 +126,32 @@ class Watchdog(unittest.TestCase):
         self.assertGreaterEqual(app.stuck_limit(), 45)
 
 
+class BoardLight(unittest.TestCase):
+    """The 'board talking' light at the top of the page."""
+
+    def setUp(self):
+        app.BOARD.update(check=None, at=0.0)
+
+    def link(self, **board):
+        return app.board_link({"board": board}, False, True)
+
+    def test_recent_answer_is_ok(self):
+        self.assertEqual(self.link(status_age=2, since_error=None), "ok")
+
+    def test_error_after_last_answer_is_lost(self):
+        self.assertEqual(self.link(status_age=20, since_error=3), "lost")
+
+    def test_old_error_then_answers_is_ok(self):
+        self.assertEqual(self.link(status_age=1, since_error=12), "ok")
+
+    def test_never_heard(self):
+        self.assertEqual(self.link(), "unknown")
+
+    def test_practice_and_unplugged(self):
+        self.assertEqual(app.board_link({}, True, True), "practice")
+        self.assertEqual(app.board_link({}, False, False), "no_usb")
+
+
 class Tracking(unittest.TestCase):
     """Progress keeps going after MeerK40t drops the job from its list, until the laser is done."""
 
@@ -232,6 +258,10 @@ class BoardPackets(unittest.TestCase):
             def update_state(self, state):
                 self.state = state
 
+            def open(self):
+                if getattr(self, "unplugged", False):
+                    raise ConnectionRefusedError("no board")
+
             def _extract_packet_from_buffer(self, buffer):
                 n = min(30, len(buffer))
                 return buffer[:n] + b"F" * (30 - n), n, None, True
@@ -316,6 +346,18 @@ class BoardPackets(unittest.TestCase):
         self.assertIn("(same answer x7)", text)
         self.assertIn("sender wait", text)
 
+    def test_board_check_when_idle(self):
+        lp = self._health()
+        self.c._buffer = b""
+        self.c.state = "idle"
+        self.c.next_status = 206
+        self.assertEqual(lp._board_check(self.c), "ok")
+        self.assertEqual(lp._board(self.c)["status"], 206)
+        self.c._buffer = b"abc"  # a job is using the board: leave it alone
+        self.assertEqual(lp._board_check(self.c), "busy")
+        self.c._buffer, self.c.unplugged = b"", True
+        self.assertEqual(lp._board_check(self.c), "fail")
+
 
 class WatchdogActs(unittest.TestCase):
     """When the board is stuck mid-job, the Pi stops it and tells the page why."""
@@ -352,3 +394,4 @@ class WatchdogActs(unittest.TestCase):
         app.watch_once()
         self.assertEqual(self.stops, [])
         self.assertIsNone(app.PROBLEM["now"])
+

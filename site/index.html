@@ -282,6 +282,7 @@
   <div class="chips">
     <span class="chip" id="cSoft"><b></b><span>Pi…</span></span>
     <span class="chip" id="cLaser"><b></b><span>Laser…</span></span>
+    <span class="chip" id="cBoard" title="Is the Pi actually talking to the laser's control board?"><b></b><span>Board…</span></span>
     <span class="chip" id="cJob"><b></b><span>Job…</span></span>
   </div>
   <button class="chip btn mode hidden" id="cMode"><b></b><span>Practice mode</span><svg class="i"><use href="#i-swap"/></svg></button>
@@ -670,11 +671,16 @@ async function doConnect() {
 // ---------- status chips
 function chip(id, state, text) { const c = $(id); c.className = "chip " + state; c.querySelector("span").textContent = text; }
 async function refresh() {
-  if (BLE_MODE && !ble) { chip("cLaser", "", "Laser: ?"); chip("cSoft", "", "Pi: ?"); chip("cJob", "", "Job: ?"); sysState = null; updateSys(); return; }
+  if (BLE_MODE && !ble) { chip("cLaser", "", "Laser: ?"); chip("cBoard", "", "Board: ?"); chip("cSoft", "", "Pi: ?"); chip("cJob", "", "Job: ?"); sysState = null; updateSys(); return; }
   try {
     const s = await api("/api/status");
     chip("cLaser", s.laser ? "ok" : "bad", s.laser ? "Laser plugged in" : "Laser not plugged in");
     chip("cSoft", s.software ? "ok" : "busy", s.software ? "Pi ready" : "Pi starting up…");
+    // Is the Pi really talking to the laser's control board (not just "the cable is in")?
+    const BOARD_LIGHT = { ok: ["ok", "Board talking"], lost: ["bad", "Board not answering"], unknown: ["busy", "Checking board…"],
+                          no_usb: ["", "Board: no cable"], practice: ["", "Board not used"] };
+    const bl = BOARD_LIGHT[s.board] || ["", "Board: ?"];
+    chip("cBoard", bl[0], bl[1]);
     const pct = s.job && s.job.progress != null ? " · " + Math.round(s.job.progress * 100) + "%" : "";
     chip("cJob", s.busy ? "busy" : "", s.busy ? "Job running" + pct : "No job running");
     showMode(s.practice, s.mode_known !== false);
@@ -777,6 +783,7 @@ function updateSys() {
   const s = sysState;
   sc("sc1", !!(s && s.software), s && s.software ? "Pi ready" : "Pi not ready", s ? (s.software ? "" : "Starting up…") : "Not connected");
   if (s && s.practice) sc("sc2", true, "Laser cable", "Not needed in practice mode");
+  else if (s && s.laser && s.board === "lost") sc("sc2", false, "Board not answering", "Turn the machine off and on");
   else sc("sc2", !!(s && s.laser), s && s.laser ? "Laser plugged in" : "Laser not plugged in", s && s.laser ? "" : "Plug in the USB cable");
   sc("sc3", !!(s && !s.busy), s && s.busy ? "Job running" : "No other job");
   sc("sc4", loaded, loaded ? "Design loaded" : "No design yet", loaded ? "" : "Go to step 1");

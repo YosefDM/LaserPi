@@ -266,6 +266,38 @@ def watchdog():
             app.logger.exception("watchdog")
 
 
+BOARD = {"check": None, "at": 0.0}  # last idle check of the laser board ("ok", "fail", "busy")
+BOARD_EVERY = 10  # seconds between idle checks
+
+
+def check_board_idle():
+    """MeerK40t only talks to the laser board during jobs. When nothing's running,
+    ask the board how it is every few seconds, so the page can show whether it answers."""
+    if time.time() - BOARD["at"] < BOARD_EVERY or practice_mode() is not False or not laser_plugged_in():
+        return
+    BOARD["at"] = time.time()
+    out = mk("boardcheck", settle=0.3, limit=8, until="BOARDCHECK")
+    m = re.search(r"BOARDCHECK (\w+)", out)
+    BOARD["check"] = m.group(1) if m else "fail"
+
+
+def board_link(info, practice, plugged):
+    """Is the Pi really talking to the laser board? For the status light at the top of the page."""
+    if practice:
+        return "practice"
+    if not plugged:
+        return "no_usb"
+    b = (info or {}).get("board") or {}
+    age, err = b.get("status_age"), b.get("since_error")
+    if err is not None and err < 30 and (age is None or age > err):
+        return "lost"  # the last thing that happened was a USB error
+    if age is not None and age < 3 * BOARD_EVERY:
+        return "ok"
+    if BOARD["check"] == "fail" and time.time() - BOARD["at"] < 3 * BOARD_EVERY:
+        return "lost"
+    return "unknown"
+
+
 def watch_once():
     if preparing() or MK_LOCK.locked() or not mk_alive():
         return
@@ -274,7 +306,11 @@ def watch_once():
         return
     busy = info_busy(info)
     track(info, busy)
-    if not busy or PROBLEM["now"] is not None:
+    if not busy:
+        WATCH["seen"] = None
+        check_board_idle()
+        return
+    if PROBLEM["now"] is not None:
         return
     started = TRACK["started"]
     found = check_board(info, time.time() - started if started else None)
@@ -542,7 +578,9 @@ def status():
     info = LAST_INFO[0] or {}
     board = info.get("board") or {}
     done = TRACK["done"]
-    return jsonify(software=alive, laser=laser_plugged_in(), busy=busy or prep, job=job,
+    plugged = laser_plugged_in()
+    return jsonify(software=alive, laser=plugged, busy=busy or prep, job=job,
+                   board=board_link(info, mode is not False, plugged) if alive else "unknown",
                    preparing=prep, prep_secs=round(time.time() - START["since"]) if prep else None,
                    start_error=START["error"], problem=PROBLEM["now"],
                    done=done if done and time.time() - done["when"] < 600 else None,

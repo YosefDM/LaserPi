@@ -301,6 +301,29 @@ def _job(job):
     return item
 
 
+def _board_check(ctrl):
+    """Ask the laser board how it is, when nothing else is talking to it.
+    MeerK40t only talks to the board during jobs, so without this the Pi can't tell
+    a healthy idle board from a dead one. Returns "ok", "busy" (a job is using the USB), or "fail"."""
+    cond = getattr(ctrl, "_loop_cond", None)
+    if cond is None:
+        return "fail"
+    with cond:  # the sender can't start sending while we hold this
+        waiting = sum(len(getattr(ctrl, n, b"")) for n in ("_buffer", "_realtime_buffer", "_queue", "_preempt"))
+        # Data waiting = a job is using the board. "wait" = the sender is asking the board itself
+        # (end of a job). Otherwise the sender is idle: it only ever sends from those buffers.
+        if waiting or str(getattr(ctrl, "state", "")) == "wait":
+            return "busy"
+        try:
+            ctrl.open()
+            ctrl.update_status()
+        except Exception as e:
+            if not getattr(type(ctrl), "_laserpi_health", False):
+                _error(ctrl, e)  # (the patched update_status records it itself)
+            return "fail"
+    return "ok"
+
+
 def _jobinfo(kernel):
     device = kernel.device
     ctrl = getattr(device, "controller", None)
@@ -341,6 +364,15 @@ def plugin(kernel, lifecycle=None):
             BLACKBOX.add("note", note)
         BLACKBOX.write_now()
         channel("BLACKBOX " + BLACKBOX.path)
+
+    @kernel.console_command("boardcheck", help="boardcheck : ask the laser board how it is (only when idle)")
+    def boardcheck(channel, _, **kwargs):
+        try:
+            ctrl = getattr(kernel.device, "controller", None)
+            result = _board_check(ctrl) if ctrl is not None else "fail"
+        except Exception as e:
+            result = f"fail {type(e).__name__}"
+        channel("BOARDCHECK " + result)
 
     @kernel.console_command("jobinfo", help="jobinfo : live job progress as JSON")
     def jobinfo(channel, _, **kwargs):
