@@ -7,3 +7,4 @@ pi/laserweb/index.html
 *.pem
 cloudflared/*.json
 webcmd.pass
+pi/mk-plugin/*.egg-info/

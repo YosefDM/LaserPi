@@ -27,7 +27,10 @@
   /* ---------- top bar ---------- */
   .top { flex: none; background: var(--ink); color: #fff; padding: 10px 18px; display: flex; align-items: center; gap: 8px; }
   .logo { font-weight: 800; font-size: 20px; letter-spacing: 2px; display: flex; align-items: center; gap: 8px; margin-right: auto; }
-  .top .stop { margin-left: 10px; }
+  .top .stop { margin-left: 4px; }
+  .cornerbtn { margin-left: 10px; background: #fff; color: var(--ink); border: 0; border-radius: 14px; padding: 12px 18px; font-size: 17px; font-weight: 800; cursor: pointer; box-shadow: 0 4px 0 #8f877b; display: flex; align-items: center; gap: 8px; }
+  .cornerbtn:active { transform: translateY(3px); box-shadow: 0 1px 0 #8f877b; }
+  .cornerbtn .i { width: 20px; height: 20px; }
   .logo i { width: 12px; height: 12px; border-radius: 50%; background: var(--cut); box-shadow: 0 0 12px var(--cut); display: inline-block; }
   .chips { display: flex; gap: 8px; flex-wrap: wrap; }
   .chip { font-size: 13.5px; padding: 6px 12px; border-radius: 999px; background: #3b3732; display: flex; align-items: center; gap: 7px; white-space: nowrap; }
@@ -49,9 +52,23 @@
   .bedbox { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; container-type: size; }
   .bed { position: relative; width: min(100cqw, 150cqh); aspect-ratio: 600 / 400; background: #2b2926; border-radius: 12px; overflow: hidden;
          background-image: linear-gradient(rgba(255,255,255,.07) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.07) 1px, transparent 1px); background-size: 8.333% 12.5%; }
-  .bed .mat { position: absolute; left: 0; top: 0; background: #e9d3ae; box-shadow: 0 0 0 2px #fff8; }
-  .bed img { position: absolute; left: 0; top: 0; }
-  .pin { position: absolute; left: 0; top: 0; z-index: 3; font-size: 12.5px; font-weight: 700; color: var(--ink); background: var(--amber); padding: 5px 9px; border-radius: 0 0 10px 0; display: flex; gap: 5px; align-items: center; }
+  .bed .mat { position: absolute; z-index: 2; left: 0; top: 0; background: #e9d3ae; box-shadow: 0 0 0 2px #fff8; }
+  .bed img { position: absolute; z-index: 2; left: 0; top: 0; pointer-events: none; }
+  .sel { position: absolute; z-index: 4; border: 2px dashed #ffb03a; cursor: move; touch-action: none; }
+  .sel .h { position: absolute; width: 26px; height: 26px; border-radius: 50%; background: #ffb03a; border: 3px solid #fff; box-shadow: 0 1px 4px #0006; touch-action: none; }
+  .sel .h.tl { left: -14px; top: -14px; cursor: nwse-resize; } .sel .h.br { right: -14px; bottom: -14px; cursor: nwse-resize; }
+  .sel .h.tr { right: -14px; top: -14px; cursor: nesw-resize; } .sel .h.bl { left: -14px; bottom: -14px; cursor: nesw-resize; }
+  .sel .szl { position: absolute; left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%); background: var(--ink); color: #fff; font-size: 12.5px; font-weight: 700; padding: 3px 9px; border-radius: 999px; white-space: nowrap; opacity: 0; transition: opacity .15s; pointer-events: none; }
+  .sel.drag .szl { opacity: 1; } .sel.lowlabel .szl { bottom: auto; top: calc(100% + 8px); }
+  .sel.locked { cursor: default; border-color: transparent; } .sel.locked .h { display: none; }
+  .fact.btn { cursor: pointer; font: inherit; font-weight: 600; font-size: 15px; color: var(--ink); }
+  .banner { flex: none; display: flex; gap: 10px; align-items: center; padding: 10px 14px; border-radius: 14px; font-size: 15px; font-weight: 600; background: #ffe7e5; color: #8c1510; border: 2px solid #f6b9b4; }
+  .banner.warn { background: #fff2d6; color: #7a4a00; border-color: #f3d08a; }
+  .banner > .i { width: 22px; height: 22px; } .banner span { flex: 1; }
+  .banner button { border: 0; border-radius: 10px; padding: 8px 16px; font-weight: 800; background: var(--ink); color: #fff; cursor: pointer; }
+  .toast { position: fixed; left: 50%; top: 78px; transform: translateX(-50%); z-index: 60; background: var(--ink); color: #fff; padding: 12px 20px; border-radius: 14px; font-size: 15.5px; font-weight: 600; box-shadow: 0 6px 20px #0005; display: flex; gap: 9px; align-items: center; max-width: 90vw; }
+  .toast.err { background: #8c1510; }
+  .pin { position: absolute; left: 0; top: 0; z-index: 1; pointer-events: none; opacity: .92; font-size: 12.5px; font-weight: 700; color: var(--ink); background: var(--amber); padding: 5px 9px; border-radius: 0 0 10px 0; display: flex; gap: 5px; align-items: center; }
   .empty { position: absolute; inset: 0; display: grid; place-items: center; color: #b9b0a2; text-align: center; font-size: 15px; }
   .empty .i { width: 40px; height: 40px; display: block; margin: 0 auto 8px; }
   .dims { position: absolute; right: 10px; bottom: 8px; font-size: 12px; color: #9c9488; }
@@ -123,6 +140,19 @@
   .oprow { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-top: 4px; }
   .preset { border: 1.5px solid var(--edge); background: var(--paper); border-radius: 999px; padding: 6px 12px; font-size: 13.5px; font-weight: 600; cursor: pointer; }
   .preset:active { transform: scale(.96); }
+  .mats { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .mats .lab { font-weight: 800; font-size: 14px; margin-right: 2px; }
+  .matbtn { border: 2px solid var(--edge); background: #fff; border-radius: 12px; padding: 8px 14px; font: inherit; font-size: 15px; font-weight: 700; cursor: pointer; }
+  .matbtn.on { border-color: var(--ink); background: var(--ink); color: #fff; }
+  .onoff { margin-left: 10px; border: 0; border-radius: 999px; padding: 4px 12px; font: inherit; font-size: 13px; font-weight: 800; cursor: pointer; background: var(--go); color: #fff; }
+  .op.off { opacity: .5; } .op.off .onoff { background: #b7ae9f; } .op.off .sl, .op.off .oprow { pointer-events: none; }
+  .ophead .val { margin-left: auto; }
+  .jacts { display: none; gap: 8px; margin-top: 10px; } .job.done .jacts.show { display: flex; }
+  .jacts button { flex: 1; border: 0; border-radius: 12px; padding: 10px; font: inherit; font-weight: 800; font-size: 15px; cursor: pointer; background: #fff; color: var(--ink); display: flex; gap: 7px; align-items: center; justify-content: center; }
+  .jacts button.cut { background: var(--cut); color: #fff; }
+  .sizebox input { width: 100%; font: inherit; font-size: 24px; font-weight: 800; text-align: center; padding: 10px; border: 2px solid var(--edge); border-radius: 12px; margin: 4px 0 6px; }
+  .sizebox .alt { font-size: 14px; color: var(--soft); margin-bottom: 16px; }
+  .linkbtn { background: none !important; border: 0; color: var(--line); font-weight: 700; text-decoration: underline; cursor: pointer; padding: 10px 0 0 !important; font-size: 15px !important; }
   .times { margin-left: auto; display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; }
   .stepbtn { width: 34px; height: 34px; border-radius: 10px; border: 0; background: var(--ink); color: #fff; font-size: 20px; font-weight: 700; cursor: pointer; }
   .pcount { font-size: 20px; font-weight: 800; min-width: 18px; text-align: center; }
@@ -245,7 +275,7 @@
 </style>
 </head>
 <body>
-<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="i-ruler" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.41 2.41 0 0 1 0-3.4l2.6-2.6a2.41 2.41 0 0 1 3.4 0Z"/><path d="m14.5 12.5 2-2"/><path d="m11.5 9.5 2-2"/><path d="m8.5 6.5 2-2"/><path d="m17.5 15.5 2-2"/></symbol><symbol id="i-corner" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17V7h10"/><path d="M17 17 7 7"/></symbol><symbol id="i-frame" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></symbol><symbol id="i-pin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></symbol><symbol id="i-dial" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></symbol><symbol id="i-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></symbol><symbol id="i-drop" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z"/></symbol><symbol id="i-fan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.827 16.379a6.082 6.082 0 0 1-8.618-7.002l5.412 1.45a6.082 6.082 0 0 1 7.002-8.618l-1.45 5.412a6.082 6.082 0 0 1 8.618 7.002l-5.412-1.45a6.082 6.082 0 0 1-7.002 8.618l1.45-5.412Z"/><path d="M12 12v.01"/></symbol><symbol id="i-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol><symbol id="i-person" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><polyline points="16 11 18 13 22 9"/></symbol><symbol id="i-flame" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></symbol><symbol id="i-cut" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><path d="M8.12 8.12 12 12"/><path d="M20 4 8.12 15.88"/><circle cx="6" cy="18" r="3"/><path d="M14.8 14.8 20 20"/></symbol><symbol id="i-line" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.376 3.622a1 1 0 0 1 3.002 3.002L7.368 18.635a2 2 0 0 1-.855.506l-2.872.838a.5.5 0 0 1-.62-.62l.838-2.872a2 2 0 0 1 .506-.854z"/></symbol><symbol id="i-fill" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m19 11-8-8-8.6 8.6a2 2 0 0 0 0 2.8l5.2 5.2c.8.8 2 .8 2.8 0L19 11Z"/><path d="m5 2 5 5"/><path d="M2 13h15"/><path d="M22 20a2 2 0 1 1-4 0c0-1.6 1.7-2.4 2-4 .3 1.6 2 2.4 2 4Z"/></symbol><symbol id="i-image" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></symbol><symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></symbol><symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol><symbol id="i-alert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol><symbol id="i-play" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3"/></symbol><symbol id="i-stopsq" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="5" y="5" rx="2"/></symbol><symbol id="i-left" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></symbol><symbol id="i-right" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></symbol><symbol id="i-size" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 3 3 21"/><path d="M21 3h-6"/><path d="M21 3v6"/><path d="M3 21h6"/><path d="M3 21v-6"/></symbol><symbol id="i-upload" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></symbol><symbol id="i-bt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 7 10 10-5 5V2l5 5L7 17"/></symbol><symbol id="i-swap" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4 3 8l4 4"/><path d="M3 8h14"/><path d="m17 20 4-4-4-4"/><path d="M21 16H7"/></symbol><symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></symbol><symbol id="i-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol></svg>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="i-ruler" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.41 2.41 0 0 1 0-3.4l2.6-2.6a2.41 2.41 0 0 1 3.4 0Z"/><path d="m14.5 12.5 2-2"/><path d="m11.5 9.5 2-2"/><path d="m8.5 6.5 2-2"/><path d="m17.5 15.5 2-2"/></symbol><symbol id="i-corner" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17V7h10"/><path d="M17 17 7 7"/></symbol><symbol id="i-frame" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></symbol><symbol id="i-pin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></symbol><symbol id="i-dial" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></symbol><symbol id="i-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></symbol><symbol id="i-drop" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z"/></symbol><symbol id="i-fan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.827 16.379a6.082 6.082 0 0 1-8.618-7.002l5.412 1.45a6.082 6.082 0 0 1 7.002-8.618l-1.45 5.412a6.082 6.082 0 0 1 8.618 7.002l-5.412-1.45a6.082 6.082 0 0 1-7.002 8.618l1.45-5.412Z"/><path d="M12 12v.01"/></symbol><symbol id="i-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol><symbol id="i-person" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><polyline points="16 11 18 13 22 9"/></symbol><symbol id="i-flame" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></symbol><symbol id="i-cut" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><path d="M8.12 8.12 12 12"/><path d="M20 4 8.12 15.88"/><circle cx="6" cy="18" r="3"/><path d="M14.8 14.8 20 20"/></symbol><symbol id="i-line" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.376 3.622a1 1 0 0 1 3.002 3.002L7.368 18.635a2 2 0 0 1-.855.506l-2.872.838a.5.5 0 0 1-.62-.62l.838-2.872a2 2 0 0 1 .506-.854z"/></symbol><symbol id="i-fill" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m19 11-8-8-8.6 8.6a2 2 0 0 0 0 2.8l5.2 5.2c.8.8 2 .8 2.8 0L19 11Z"/><path d="m5 2 5 5"/><path d="M2 13h15"/><path d="M22 20a2 2 0 1 1-4 0c0-1.6 1.7-2.4 2-4 .3 1.6 2 2.4 2 4Z"/></symbol><symbol id="i-image" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></symbol><symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></symbol><symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol><symbol id="i-alert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol><symbol id="i-play" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3"/></symbol><symbol id="i-stopsq" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="5" y="5" rx="2"/></symbol><symbol id="i-left" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></symbol><symbol id="i-right" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></symbol><symbol id="i-size" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 3 3 21"/><path d="M21 3h-6"/><path d="M21 3v6"/><path d="M3 21h6"/><path d="M3 21v-6"/></symbol><symbol id="i-upload" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></symbol><symbol id="i-bt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 7 10 10-5 5V2l5 5L7 17"/></symbol><symbol id="i-swap" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4 3 8l4 4"/><path d="M3 8h14"/><path d="m17 20 4-4-4-4"/><path d="M21 16H7"/></symbol><symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></symbol><symbol id="i-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol><symbol id="i-redo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/></symbol><symbol id="i-move" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M3 12h18"/><path d="m9 6 3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/></symbol></svg>
 <header class="top">
   <div class="logo"><i></i>LASER</div>
   <button class="chip btn hidden" id="cBt"><b></b><span>Bluetooth</span></button>
@@ -255,18 +285,21 @@
     <span class="chip" id="cJob"><b></b><span>Job…</span></span>
   </div>
   <button class="chip btn mode hidden" id="cMode"><b></b><span>Practice mode</span><svg class="i"><use href="#i-swap"/></svg></button>
+  <button class="cornerbtn" id="bCorner" title="Move the laser head to its starting corner"><svg class="i"><use href="#i-corner"/></svg>Corner</button>
   <button class="stop" id="bStop"><svg class="i"><use href="#i-stopsq"/></svg>STOP</button>
 </header>
 
 <div class="app">
   <!-- LEFT: the bed -->
   <section class="pane left">
-    <h3>The laser bed <span>seen from above</span></h3>
+    <h3>The laser bed <span id="bedHint">seen from above</span></h3>
+    <div class="banner hidden" id="banner"><svg class="i"><use href="#i-alert"/></svg><span id="bnText"></span><button id="bnBtn">OK</button></div>
     <div class="bedbox">
       <div class="bed" id="bed">
         <span class="pin"><svg class="i"><use href="#i-pin"/></svg>Laser starts here</span>
         <div class="empty" id="empty"><div><svg class="i"><use href="#i-image"/></svg>Your design will show up here</div></div>
         <div class="mat hidden" id="mat"></div><img id="prev" class="hidden" alt="Your design">
+        <div class="sel hidden" id="sel"><i class="h tl" data-h="tl"></i><i class="h tr" data-h="tr"></i><i class="h bl" data-h="bl"></i><i class="h br" data-h="br"></i><span class="szl" id="szl"></span></div>
         <span class="dims">600 × 400 mm</span>
       </div>
     </div>
@@ -276,6 +309,7 @@
       <div class="jbar"><i id="jBar"></i></div>
       <div class="jn"><b id="jPct">0%</b><span id="jTime"></span></div>
       <div class="jhint" id="jHint">Stay next to the machine. Press STOP if anything looks wrong.</div>
+      <div class="jacts" id="jActs"><button id="bAgain"><svg class="i"><use href="#i-redo"/></svg>Run again</button><button class="cut" id="bCutAgain"><svg class="i"><use href="#i-cut"/></svg>Cut again only</button></div>
     </div>
   </section>
 
@@ -328,16 +362,17 @@
 
     <div class="panel" data-p="2">
       <h2>Pick the speed</h2>
-            <div id="ops" style="display:grid;gap:clamp(7px, 1.3vh, 12px)"></div>
+      <div class="mats" id="mats"><span class="lab">Material:</span></div>
+      <div id="ops" style="display:grid;gap:clamp(7px, 1.3vh, 12px)"></div>
       <div class="power"><svg class="i"><use href="#i-dial"/></svg>
-        <div><span class="t">Power is set on the machine's panel, not here.</span>Start at 30–40%. Don't go above 70%.</div></div>
+        <div><span class="t" id="powT">Power is set on the machine's panel, not here.</span><span id="powS">Start at 30–40%. Don't go above 70%.</span></div></div>
     </div>
 
     <div class="panel" data-p="3">
       <h2>Place your material</h2>
       <div class="howto">
         <div><b class="n">1</b>Lay the material on the bed.</div>
-        <div><b class="n">2</b>Push it into the <b>top-left corner</b>.</div>
+        <div><b class="n">2</b>Put it under the design. Drag the design on the left to move it, or its corners to resize it.</div>
         <div><b class="n">3</b>Tap <b>Show outline</b> and watch the head.</div>
       </div>
       <div class="bigbtns">
@@ -361,7 +396,7 @@
         <label class="check"><input type="checkbox"><svg class="i"><use href="#i-drop"/></svg><span>Water pump on</span><span class="box"><svg class="i"><use href="#i-check"/></svg></span></label>
         <label class="check"><input type="checkbox"><svg class="i"><use href="#i-fan"/></svg><span>Exhaust fan on</span><span class="box"><svg class="i"><use href="#i-check"/></svg></span></label>
         <label class="check"><input type="checkbox"><svg class="i"><use href="#i-lock"/></svg><span>Lid closed</span><span class="box"><svg class="i"><use href="#i-check"/></svg></span></label>
-        <label class="check"><input type="checkbox"><svg class="i"><use href="#i-dial"/></svg><span>Power set on machine</span><span class="box"><svg class="i"><use href="#i-check"/></svg></span></label>
+        <label class="check"><input type="checkbox"><svg class="i"><use href="#i-dial"/></svg><span id="knobCheck">Power set on machine</span><span class="box"><svg class="i"><use href="#i-check"/></svg></span></label>
         <label class="check wide"><input type="checkbox"><svg class="i"><use href="#i-person"/></svg><span>I'm staying here till it's done</span><span class="box"><svg class="i"><use href="#i-check"/></svg></span></label>
       </div>
       <button class="gobtn" id="bStart" disabled><svg class="i"><use href="#i-play"/></svg>START</button>
@@ -384,6 +419,7 @@
     <button class="go2" id="bConnect"><svg class="i"><use href="#i-bt"/></svg>Connect</button>
     <div class="err" id="cErr"></div>
     <div class="hint">Bluetooth and Location need to be turned on on this tablet.</div>
+    <div class="hint" id="verHint"></div>
   </div>
 </div>
 
@@ -395,6 +431,35 @@
     <div class="row one"><button id="rClose" style="background:#e9e1d3">Close</button></div>
   </div>
 </div>
+
+<div class="modal hidden" id="cornerModal">
+  <div class="box2">
+    <div class="big"><svg class="i"><use href="#i-corner"/></svg></div>
+    <h3>Stop the job and go to the corner?</h3>
+    <p>The job stops now and can't pick up where it left off.</p>
+    <div class="row">
+      <button id="cmNo" style="background:#e9e1d3">Keep going</button>
+      <button id="cmYes" style="background:var(--stop);color:#fff">Stop and go</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal hidden" id="sizeModal">
+  <div class="box2 sizebox">
+    <div class="big"><svg class="i" style="color:var(--ink)"><use href="#i-size"/></svg></div>
+    <h3>Set the size</h3>
+    <p>Width in mm. The height changes to match.</p>
+    <input type="number" id="szW" min="5" max="600" step="1" inputmode="decimal">
+    <div class="alt" id="szAlt"></div>
+    <div class="row">
+      <button id="szNo" style="background:#e9e1d3">Cancel</button>
+      <button id="szYes" style="background:var(--ink);color:#fff">Set size</button>
+    </div>
+    <button class="linkbtn" id="szReset">Back to the original size and place</button>
+  </div>
+</div>
+
+<div class="toast hidden" id="toast"></div>
 
 <div class="modal hidden" id="modeModal">
   <div class="box2">
@@ -425,9 +490,10 @@
 <script>
 const $ = (id) => document.getElementById(id);
 const ic = (n) => `<svg class="i"><use href="#i-${n}"/></svg>`;
+const PAGE_VERSION = "2026.12.10";  // must match VERSION in app.py
 const KIND = {
   Cut:     { icon: "cut", name: "CUT", what: "red lines", min: 5, max: 100, start: 10, slow: "Deeper", fast: "Lighter",
-             presets: [["Cardboard", 15], ["Thin wood", 10], ["3 mm wood", 6]], more: "Not through? Try 2" },
+             presets: [], more: "Not through? Try 2" },
   Engrave: { icon: "line", name: "LINE", what: "blue lines", min: 5, max: 140, start: 25, slow: "Darker", fast: "Lighter",
              presets: [["Dark", 15], ["Normal", 25], ["Light", 40]], more: "" },
   Raster:  { icon: "fill", name: "FILL", what: "black shapes", min: 10, max: 500, start: 200, slow: "Darker", fast: "Lighter",
@@ -435,10 +501,21 @@ const KIND = {
   Image:   { icon: "image", name: "PICTURE", what: "pictures", min: 10, max: 500, start: 200, slow: "Darker", fast: "Lighter",
              presets: [["Dark", 120], ["Normal", 200], ["Light", 320]], more: "" },
 };
+// Starting points that worked on this machine. Changes you make are remembered per material.
+const MATERIALS = [
+  { id: "cardboard", name: "Cardboard", knob: 20, Cut: { speed: 10, passes: 1 }, Engrave: { speed: 30 }, Raster: { speed: 250 }, Image: { speed: 250 } },
+  { id: "wood3", name: "Thin wood (3 mm)", knob: 40, Cut: { speed: 8, passes: 2 }, Engrave: { speed: 40 }, Raster: { speed: 200 }, Image: { speed: 200 } },
+  { id: "other", name: "Other", knob: null },
+];
 const saved = (k) => { try { return JSON.parse(localStorage.getItem("laser_" + k) || "null"); } catch (e) { return null; } };
 const save = (k, v) => { try { localStorage.setItem("laser_" + k, JSON.stringify(v)); } catch (e) {} };
 const msg = (el, kind, html) => { el.className = "msg " + kind; el.innerHTML = html; };
 const unmsg = (el) => { el.className = "msg"; el.innerHTML = ""; };
+let toastTimer = null;
+function toast(html, bad) {
+  const t = $("toast"); t.innerHTML = html; t.className = "toast" + (bad ? " err" : "");
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.add("hidden"), bad ? 7000 : 4000);
+}
 
 // ---------- talking to the Pi: direct (on the home network) or over Bluetooth
 const BLE_MODE = !/(\.local$|^localhost$|^\d+\.\d+\.\d+\.\d+$)/.test(location.hostname);
@@ -601,12 +678,30 @@ async function refresh() {
     const pct = s.job && s.job.progress != null ? " · " + Math.round(s.job.progress * 100) + "%" : "";
     chip("cJob", s.busy ? "busy" : "", s.busy ? "Job running" + pct : "No job running");
     showMode(s.practice, s.mode_known !== false);
-    sysState = s; updateSys(); showJob(s);
+    sysState = s; updateSys(); showJob(s); showBanner(s);
     if (!recentChecked) { recentChecked = true; loadRecentList(); }
     if (s.start_error && s.start_error !== shownStartError) { shownStartError = s.start_error; msg($("startMsg"), "err", ic("alert") + s.start_error); }
   } catch (e) { chip("cSoft", "bad", BLE_MODE ? "Pi not answering" : "Can't reach the Pi"); sysState = null; updateSys(); }
 }
 let pollTimer = null, polling = false, pollAgain = false, shownStartError = null, recentChecked = false;
+
+// ---------- banner above the bed: problems the Pi found, and out-of-date software
+function showBanner(s) {
+  const b = $("banner"), btn = $("bnBtn");
+  let text = "", warn = false, act = null;
+  if (s.problem) { text = s.problem.message; act = ["OK", async () => { try { await api("/api/problem/clear", {}); } catch (e) {} b.classList.add("hidden"); poll(); }]; }
+  else if (s.fixes === false) text = "The Pi's fixes for frozen jobs aren't running. Don't cut anything yet: tell Yosef.";
+  else if (s.version !== PAGE_VERSION) {
+    warn = true;
+    if (!s.version || s.version < PAGE_VERSION) text = "The Pi's software is older than this page. Ask Yosef to update the Pi.";
+    else { text = "This page is older than the Pi's software."; act = ["Reload", () => location.reload()]; }
+  }
+  b.classList.toggle("hidden", !text); b.classList.toggle("warn", warn);
+  $("bnText").textContent = text;
+  btn.classList.toggle("hidden", !act);
+  if (act) { btn.textContent = act[0]; btn.onclick = act[1]; }
+  $("verHint").textContent = "Page " + PAGE_VERSION + (s.version ? " · Pi " + s.version : "");
+}
 
 // ---------- recent designs (kept on the Pi)
 let recent = [];
@@ -643,9 +738,9 @@ async function loadRecent(d) {
 function designLoaded(j, note) {
   loaded = true;
   $("upSmall").textContent = "Loaded. Tap to pick a different file";
-  preview(j.size); buildOps(j.ops); go(1); updateSys();
-  if (BLE_MODE && !localUrl) $("facts").insertAdjacentHTML("beforeend", '<div class="fact">' + ic("image") + "No picture for recent designs</div>");
-  msg($("upMsg"), "ok", ic("check") + note);
+  newDesign(j); buildOps(j.ops); go(1); updateSys();
+  const warn = (j.warnings || []).join(" ");
+  msg($("upMsg"), warn ? "warn" : "ok", ic(warn ? "alert" : "check") + note + (warn ? " " + warn : ""));
   loadRecentList();
 }
 function designFailed(e) {
@@ -686,7 +781,8 @@ function updateSys() {
   sc("sc3", !!(s && !s.busy), s && s.busy ? "Job running" : "No other job");
   sc("sc4", loaded, loaded ? "Design loaded" : "No design yet", loaded ? "" : "Go to step 1");
   const jobOn = !!(s && s.busy);
-  $("bOutline").disabled = $("bHome").disabled = jobOn;
+  $("bOutline").disabled = jobOn;
+  $("sel").classList.toggle("locked", jobOn);
   document.querySelector(".upload").classList.toggle("locked", jobOn);
   $("bRecent").disabled = jobOn;
   updateStart();
@@ -715,7 +811,10 @@ function showJob(s) {
       $("jTitle").textContent = "Preparing the job…"; $("jPct").textContent = (s.prep_secs || 0) + "s";
       $("jTime").textContent = "Designs with fill can take a minute or two";
       $("jHint").textContent = "Nothing is lasering yet. STOP cancels it.";
-    } else if (s.job) { card.classList.remove("indet"); jobView = { ...s.job, at: Date.now() }; lastJob = jobView; tickJob(); }
+    } else if (s.job) {
+      card.classList.remove("indet"); jobView = { ...s.job, at: Date.now() }; lastJob = jobView; tickJob();
+      if (s.job.status === "Finishing") $("jTitle").textContent = s.practice ? "Practice run: finishing…" : "Finishing the last part…";
+    }
     else { card.classList.add("indet"); jobView = null; $("jPct").textContent = "Working…"; $("jTime").textContent = "No time estimate right now"; }
   } else if (wasBusy && !s.busy) {
     const failed = !!s.start_error && !lastJob && !stopped;
@@ -723,10 +822,15 @@ function showJob(s) {
     $("jBar").style.width = failed ? "0%" : "100%";
     $("jPct").textContent = failed ? "Didn't start" : stopped ? "Stopped" : "Done";
     $("jTitle").textContent = failed ? "Job didn't start" : stopped ? "Job stopped" : "Finished!";
-    $("jTime").textContent = lastJob && lastJob.elapsed != null ? "took " + mmss(lastJob.elapsed + (Date.now() - lastJob.at) / 1000) : "";
+    const took = s.done && s.done.secs != null ? s.done.secs : lastJob && lastJob.elapsed != null ? lastJob.elapsed + (Date.now() - lastJob.at) / 1000 : null;
+    $("jTime").textContent = took != null ? (stopped || failed ? "ran for " : "took ") + mmss(took) : "";
+    if (s.problem) { stopped = true; $("jPct").textContent = "Stopped"; $("jTitle").textContent = "The Pi stopped the job"; $("jHint").textContent = "See the message above the bed."; }
+    const ops = settings(), hasCut = ops.some(o => o.kind === "Cut"), hasOther = ops.some(o => o.kind !== "Cut");
+    $("jActs").classList.toggle("show", !failed);
+    $("bCutAgain").classList.toggle("hidden", !(hasCut && hasOther));
     $("jHint").textContent = failed ? "See the message on the right." : stopped ? "" : "Wait a few seconds for smoke to clear before opening the lid.";
     if (!stopped && !failed) msg($("startMsg"), "ok", ic("check") + "Job finished.");
-    doneTimer = setTimeout(() => { card.classList.add("hidden"); $("facts").classList.remove("hidden"); }, 20000);
+    doneTimer = setTimeout(() => { card.classList.add("hidden"); $("facts").classList.remove("hidden"); }, 90000);
     stopped = false; lastJob = null;
   }
   wasBusy = !!s.busy;
@@ -810,41 +914,166 @@ $("file").addEventListener("change", async () => {
   $("file").value = "";
 });
 
-function preview(size) {
-  const img = $("prev"), mat = $("mat"), facts = $("facts");
-  const noPicture = BLE_MODE && !localUrl;  // picked up after a reload: the picture isn't on this tablet
-  $("empty").classList.add("hidden"); mat.classList.remove("hidden");
-  img.classList.toggle("hidden", noPicture);
-  if (!noPicture) img.src = BLE_MODE ? localUrl : "/api/design.svg?t=" + Date.now();
-  if (size) {
-    const [w, h] = size, pw = Math.min(w, 600) / 6 + "%", ph = Math.min(h, 400) / 4 + "%";
-    [img, mat].forEach(el => { el.style.width = pw; el.style.height = ph; });
-    const fits = w <= 600 && h <= 400, tiny = w < 5 || h < 5;
-    facts.innerHTML = `<div class="fact">${ic("size")}${Math.round(w)} × ${Math.round(h)} mm</div>` +
-      (fits && !tiny ? `<div class="fact good">${ic("check")}Fits on the bed</div>` : "") +
-      (!fits ? `<div class="fact badf">${ic("x")}Too big. Max is 600 × 400 mm.</div>` : "") +
-      (tiny ? `<div class="fact badf">${ic("x")}Very tiny. Were units set to mm?</div>` : "");
-  } else {
-    [img, mat].forEach(el => { el.style.width = "40%"; el.style.height = "auto"; });
-    facts.innerHTML = `<div class="fact badf">${ic("alert")}Couldn't read the size. Not to scale.</div>`;
-  }
+// ---------- the design on the bed: drag it to move it, drag a corner to resize it
+const BED = [600, 400];
+let design = null;     // doc: page size in mm, box: where the drawing itself is (x, y, w, h in mm), picture: shown?
+let place = null;      // where the drawing's top-left corner is now (mm), and how much bigger than drawn
+let committed = null;  // the last placement the Pi accepted
+const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
+const pct = (v, of) => (v / of * 100) + "%";
+const inch = (mm) => (mm / 25.4).toFixed(1);
+function newDesign(j) {
+  const box = j.bbox || (j.size ? [0, 0, j.size[0], j.size[1]] : null);
+  design = { doc: j.size, box, picture: !(BLE_MODE && !localUrl) };
+  place = box ? { x: box[0], y: box[1], scale: 1 } : null;
+  committed = place && { ...place };
+  const img = $("prev");
+  $("empty").classList.add("hidden");
+  img.classList.toggle("hidden", !design.picture);
+  if (design.picture) img.src = BLE_MODE ? localUrl : "/api/design.svg?t=" + Date.now();
+  drawPlace();
 }
+function sizeNow() { return [design.box[2] * place.scale, design.box[3] * place.scale]; }
+function drawPlace() {
+  const img = $("prev"), mat = $("mat"), sel = $("sel"), facts = $("facts");
+  if (!design) return;
+  if (!design.box || !place) {
+    sel.classList.add("hidden"); mat.classList.add("hidden");
+    Object.assign(img.style, { left: "0", top: "0", width: "40%", height: "auto" });
+    facts.innerHTML = `<div class="fact badf">${ic("alert")}Couldn't read the size. Not to scale.</div>`;
+    return;
+  }
+  const [bx, by] = design.box, s = place.scale, [w, h] = sizeNow();
+  for (const el of [mat, sel]) {
+    el.classList.remove("hidden");
+    Object.assign(el.style, { left: pct(place.x, BED[0]), top: pct(place.y, BED[1]), width: pct(w, BED[0]), height: pct(h, BED[1]) });
+  }
+  if (design.doc) Object.assign(img.style, { left: pct(place.x - bx * s, BED[0]), top: pct(place.y - by * s, BED[1]),
+                                              width: pct(design.doc[0] * s, BED[0]), height: pct(design.doc[1] * s, BED[1]) });
+  sel.classList.toggle("lowlabel", place.y < 40);
+  $("szl").textContent = `${Math.round(w)} × ${Math.round(h)} mm  ·  ${inch(w)} × ${inch(h)} in`;
+  const fits = place.x >= -0.5 && place.y >= -0.5 && place.x + w <= BED[0] + 0.5 && place.y + h <= BED[1] + 0.5;
+  const tiny = w < 5 || h < 5;
+  facts.innerHTML = `<button class="fact btn" id="bSize" title="Type an exact size">${ic("size")}${Math.round(w)} × ${Math.round(h)} mm` +
+      ` <span style="color:var(--soft);font-weight:500">(${inch(w)} × ${inch(h)} in)</span></button>` +
+    (fits && !tiny ? `<div class="fact good">${ic("check")}Fits on the bed</div>` : "") +
+    (!fits ? `<div class="fact badf">${ic("x")}Goes past the edge. Max is 600 × 400 mm.</div>` : "") +
+    (tiny ? `<div class="fact badf">${ic("x")}Very tiny. Were units set to mm?</div>` : "") +
+    (!design.picture ? `<div class="fact">${ic("image")}No picture for recent designs</div>` : "");
+  $("bSize").onclick = openSize;
+}
+let drag = null;
+$("sel").addEventListener("pointerdown", (e) => {
+  if (!place || $("sel").classList.contains("locked")) return;
+  const r = $("bed").getBoundingClientRect();
+  const [w, h] = sizeNow();
+  drag = { k: BED[0] / r.width, hnd: e.target.dataset.h || null, sx: e.clientX, sy: e.clientY, start: { ...place }, w, h, moved: false };
+  $("sel").setPointerCapture(e.pointerId); $("sel").classList.add("drag"); e.preventDefault();
+});
+$("sel").addEventListener("pointermove", (e) => {
+  if (!drag) return;
+  const dx = (e.clientX - drag.sx) * drag.k, dy = (e.clientY - drag.sy) * drag.k, st = drag.start;
+  if (Math.abs(dx) + Math.abs(dy) > 1) drag.moved = true;
+  const bw = design.box[2], bh = design.box[3];
+  if (!drag.hnd) {  // move: stays on the bed
+    place.x = clamp(st.x + dx, 0, Math.max(0, BED[0] - drag.w));
+    place.y = clamp(st.y + dy, 0, Math.max(0, BED[1] - drag.h));
+  } else {          // resize from a corner: the opposite corner stays put, and it never stretches
+    const left = drag.hnd[1] === "l", top = drag.hnd[0] === "t";
+    const ax = left ? st.x + drag.w : st.x, ay = top ? st.y + drag.h : st.y;
+    const want = Math.max((drag.w + (left ? -dx : dx)) / bw, (drag.h + (top ? -dy : dy)) / bh);
+    const most = Math.min((left ? ax : BED[0] - ax) / bw, (top ? ay : BED[1] - ay) / bh, 50);
+    place.scale = clamp(want, Math.min(5 / Math.min(bw, bh), most), most);
+    place.x = left ? ax - bw * place.scale : ax;
+    place.y = top ? ay - bh * place.scale : ay;
+  }
+  drawPlace();
+});
+function endDrag() {
+  if (!drag) return;
+  const moved = drag.moved; drag = null; $("sel").classList.remove("drag");
+  if (moved) commitPlace();
+}
+$("sel").addEventListener("pointerup", endDrag);
+$("sel").addEventListener("pointercancel", endDrag);
+async function commitPlace(reset) {
+  if (!place || !committed) return;
+  const same = Math.abs(place.x - committed.x) < 0.05 && Math.abs(place.y - committed.y) < 0.05 && Math.abs(place.scale - committed.scale) < 1e-4;
+  if (same && !reset) return;
+  const want = { ...place }, [w, h] = sizeNow();
+  try {
+    await api("/api/place", reset ? { reset: true } : { x: +want.x.toFixed(2), y: +want.y.toFixed(2), scale: +want.scale.toFixed(5), w, h });
+    committed = want;
+    toast(ic(reset ? "redo" : "move") + (reset ? "Back to the original size and place." : "Saved. Tap Show outline in step 3 to check where it goes."));
+  } catch (e) { place = { ...committed }; drawPlace(); toast(ic("alert") + e.message, true); }
+}
+function openSize() {
+  if (!place || (sysState && sysState.busy)) return;
+  const [w] = sizeNow();
+  $("szW").value = Math.round(w); sizeHint(); $("sizeModal").classList.remove("hidden");
+  setTimeout(() => $("szW").select(), 50);
+}
+function sizeHint() {
+  const w = +$("szW").value, h = w / design.box[2] * design.box[3];
+  $("szAlt").textContent = w > 0 ? `${inch(w)} in wide  ·  ${Math.round(h)} mm (${inch(h)} in) tall` : "";
+}
+$("szW").oninput = sizeHint;
+$("szNo").onclick = () => $("sizeModal").classList.add("hidden");
+$("szYes").onclick = () => {
+  const w = +$("szW").value, s = w / design.box[2], h = design.box[3] * s;
+  if (!(w >= 5)) return toast(ic("alert") + "Make it at least 5 mm wide.", true);
+  if (place.x + w > BED[0] + 0.5 || place.y + h > BED[1] + 0.5) return toast(ic("alert") + "That won't fit where it is. Drag it toward the top-left first, or make it smaller.", true);
+  place.scale = s; drawPlace(); $("sizeModal").classList.add("hidden"); commitPlace();
+};
+$("szReset").onclick = () => {
+  place = { x: design.box[0], y: design.box[1], scale: 1 }; drawPlace();
+  $("sizeModal").classList.add("hidden"); commitPlace(true);
+};
 
-function buildOps(ops) {
-  const box = $("ops"); box.innerHTML = "";
+// ---------- material: sets every row's starting speed, and says where to set the power knob
+let material = saved("material") || "wood3", lastOps = [];
+function matInfo() { return MATERIALS.find(m => m.id === material) || MATERIALS[MATERIALS.length - 1]; }
+function rowStart(kind) {
+  const m = matInfo(), k = KIND[kind] || KIND.Engrave;
+  const mine = saved("m_" + material + "_" + kind) || (material === "other" ? saved(kind) : null) || {};
+  const base = (m[kind] || {});
+  return { speed: mine.speed ?? base.speed ?? k.start, passes: mine.passes ?? base.passes ?? 1 };
+}
+function showMaterials() {
+  const box = $("mats"); box.querySelectorAll(".matbtn").forEach(b => b.remove());
+  MATERIALS.forEach(m => {
+    const b = document.createElement("button"); b.className = "matbtn" + (m.id === material ? " on" : "");
+    b.textContent = m.name;
+    b.onclick = () => { material = m.id; save("material", material); showMaterials(); buildOps(lastOps, true); };
+    box.appendChild(b);
+  });
+  const m = matInfo();
+  $("powT").textContent = m.knob ? `Set the power knob on the machine to ${m.knob}%.` : "Power is set on the machine's panel, not here.";
+  $("powS").textContent = m.knob ? "A starting point that worked on this machine. Not cut through? Add a pass." : "Start at 30–40%. Don't go above 70%.";
+  $("knobCheck").textContent = m.knob ? `Power knob at ${m.knob}%` : "Power set on machine";
+}
+function setOn(el, on) {
+  el.classList.toggle("off", !on);
+  el.querySelector(".onoff").textContent = on ? "On" : "Off";
+}
+function buildOps(ops, keepOnOff) {
+  const box = $("ops"), wasOff = new Set(keepOnOff ? [...box.querySelectorAll(".op.off")].map(el => el.dataset.index) : []);
+  lastOps = ops; box.innerHTML = ""; showMaterials();
   ops.forEach(op => {
-    const k = KIND[op.kind] || KIND.Engrave, prev = saved(op.kind) || {};
-    const speed = prev.speed ?? k.start, passes = prev.passes ?? 1;
+    const k = KIND[op.kind] || KIND.Engrave, start = rowStart(op.kind);
+    const speed = Math.max(k.min, Math.min(k.max, start.speed)), passes = start.passes;
     const el = document.createElement("div"); el.className = "op " + op.kind;
     el.dataset.index = op.index; el.dataset.kind = op.kind;
     el.innerHTML = `
-      <div class="ophead">${ic(k.icon)} ${k.name} <small>${k.what}</small><span class="val"><b class="sv">${speed}</b> <span>mm/s</span></span></div>
+      <div class="ophead">${ic(k.icon)} ${k.name} <small>${k.what}</small><span class="val"><b class="sv">${speed}</b> <span>mm/s</span></span><button class="onoff" title="Switch this step on or off for the next run">On</button></div>
       <div class="sl"><span>${ic("left")} ${k.slow}</span><input type="range" min="${k.min}" max="${k.max}" step="1" value="${speed}"><span>${k.fast} ${ic("right")}</span></div>
       
       <div class="oprow">${k.presets.map(([n, v]) => `<button class="preset" data-v="${v}">${n}</button>`).join("")}
         <span class="times" title="${k.more}">Times <button class="stepbtn" data-d="-1">−</button><span class="pcount">${passes}</span><button class="stepbtn" data-d="1">+</button></span></div>`;
     const range = el.querySelector("input"), sv = el.querySelector(".sv"), pc = el.querySelector(".pcount");
-    const store = () => save(op.kind, { speed: +range.value, passes: +pc.textContent });
+    const store = () => { save("m_" + material + "_" + op.kind, { speed: +range.value, passes: +pc.textContent }); save(op.kind, { speed: +range.value, passes: +pc.textContent }); };
+    el.querySelector(".onoff").onclick = () => setOn(el, el.classList.contains("off"));
+    if (wasOff.has(String(op.index))) setOn(el, false);
     range.oninput = () => { sv.textContent = range.value; store(); };
     el.querySelectorAll(".preset").forEach(b => b.onclick = () => { range.value = b.dataset.v; sv.textContent = range.value; store(); });
     el.querySelectorAll(".stepbtn").forEach(b => b.onclick = () => { pc.textContent = Math.max(1, Math.min(5, +pc.textContent + +b.dataset.d)); store(); });
@@ -852,17 +1081,43 @@ function buildOps(ops) {
   });
 }
 const settings = () => [...document.querySelectorAll(".op")].map(el => ({
-  index: +el.dataset.index, kind: el.dataset.kind, speed: +el.querySelector("input").value, passes: +el.querySelector(".pcount").textContent }));
+  index: +el.dataset.index, kind: el.dataset.kind, speed: +el.querySelector("input").value,
+  passes: +el.querySelector(".pcount").textContent, on: !el.classList.contains("off") }));
 
 // ---------- position
 $("bOutline").onclick = async () => {
   try { await api("/api/outline", {}); msg($("posMsg"), "ok", ic("eye") + "Watch the head. It's tracing the outline with the laser off."); }
   catch (e) { msg($("posMsg"), "err", ic("alert") + e.message); }
 };
-$("bHome").onclick = async () => {
-  try { await api("/api/home", {}); msg($("posMsg"), "ok", ic("corner") + "Going back to the corner."); }
-  catch (e) { msg($("posMsg"), "err", ic("alert") + e.message); }
-};
+// The corner button is always there. During a job it asks first, then stops the job and goes to the corner.
+async function goCorner(stop) {
+  try {
+    const r = await api("/api/home", stop ? { stop: true } : {});
+    if (stop) stopped = true;
+    toast(ic("corner") + (r.note || (stop ? "Job stopped. Going to the corner." : "Going to the corner.")));
+  } catch (e) { toast(ic("alert") + e.message, true); }
+  poll();
+}
+function cornerPressed() {
+  if (sysState && sysState.busy) $("cornerModal").classList.remove("hidden");
+  else goCorner(false);
+}
+$("bCorner").onclick = cornerPressed;
+$("bHome").onclick = cornerPressed;
+$("cmNo").onclick = () => $("cornerModal").classList.add("hidden");
+$("cmYes").onclick = () => { $("cornerModal").classList.add("hidden"); goCorner(true); };
+
+// After a job: run it again, or only the cut lines again (the material hasn't moved).
+function againWith(onlyCut) {
+  document.querySelectorAll(".op").forEach(el => setOn(el, !onlyCut || el.dataset.kind === "Cut"));
+  $("job").classList.add("hidden"); $("facts").classList.remove("hidden");
+  go(4);
+  msg($("startMsg"), "warn", ic(onlyCut ? "cut" : "redo") + (onlyCut
+    ? "Only CUT is switched on. <b>Don't move the material</b>, then tick the checks and press START."
+    : "Same design and settings. Put in new material (or leave it to go over it again), tick the checks, then START."));
+}
+$("bAgain").onclick = () => againWith(false);
+$("bCutAgain").onclick = () => againWith(true);
 
 // ---------- safety + start
 const checks = [...document.querySelectorAll(".check")];
@@ -871,7 +1126,10 @@ checks.forEach(c => c.querySelector("input").addEventListener("change", () => {
   updateStart();
 }));
 poll();
-$("bStart").onclick = () => $("modal").classList.remove("hidden");
+$("bStart").onclick = () => {
+  if (!settings().some(o => o.on)) { msg($("startMsg"), "err", ic("alert") + "Everything is switched off in step 2. Turn on at least one row."); return; }
+  $("modal").classList.remove("hidden");
+};
 $("mNo").onclick = () => $("modal").classList.add("hidden");
 $("mYes").onclick = async () => {
   $("modal").classList.add("hidden");

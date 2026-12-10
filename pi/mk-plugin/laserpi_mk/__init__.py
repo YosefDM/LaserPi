@@ -4,11 +4,28 @@
 - Lets MeerK40t's console server reuse its port right after a restart.
 - Keeps the M2 board from freezing mid-job on the Pi (see _patch_lihuiyu).
 - Keeps MeerK40t's sender from falling asleep mid-job (see _wake_up_often).
+- Watches the laser board's health (last packet it took, its status, USB errors) for 'jobinfo'.
+- Black box: keeps a running log of everything sent to the board in ~/diag/blackbox.log,
+  so a freeze can be looked at afterwards, even after the machine was switched off.
 """
+import collections
 import json
 import math
+import os
 import socket
+import threading
 import time
+
+BOARD_BUSY = 238
+MK_TESTED = "0.9.9100"  # the fixes below patch MeerK40t's insides; this is the version they were tested on
+
+
+def _mk_version():
+    try:
+        from importlib.metadata import version
+        return version("meerk40t")
+    except Exception:
+        return "unknown"
 
 
 def _num(v, nd=1):
@@ -64,7 +81,155 @@ def _wake_up_often(ctrl):
 
     cond.wait = wait
     cond._laserpi_timed = True
+
+
 _HOLD_SECS = 0.3
+
+
+class BlackBox:
+    """A running log of what went to the laser board, written to disk every second.
+    Repeated identical board answers are counted instead of written one by one."""
+
+    def __init__(self, folder, max_bytes=2_000_000):
+        self.folder, self.max_bytes = folder, max_bytes
+        self.path = os.path.join(folder, "blackbox.log")
+        self.lock = threading.Lock()
+        self.lines = collections.deque(maxlen=50_000)
+        self.last_status, self.repeats = None, 0
+        self.thread = None
+
+    def add(self, kind, text=""):
+        stamp = time.strftime("%H:%M:%S") + f".{int(time.time() * 1000) % 1000:03d}"
+        with self.lock:
+            self._flush_repeats()
+            self.lines.append(f"{stamp} {kind} {text}".rstrip())
+        self._start()
+
+    def status(self, code):
+        with self.lock:
+            if code == self.last_status:
+                self.repeats += 1
+                return
+            self._flush_repeats()
+            self.last_status = code
+            stamp = time.strftime("%H:%M:%S")
+            self.lines.append(f"{stamp} board {code} {_STATUS_NAMES.get(code, '')}".rstrip())
+        self._start()
+
+    def _flush_repeats(self):
+        if self.repeats >= 5:  # a few repeats between packets are normal; long runs of them matter
+            self.lines.append(f"{time.strftime('%H:%M:%S')}   (same answer x{self.repeats})")
+        self.repeats = 0
+
+    def _start(self):
+        if self.thread is None:
+            self.thread = threading.Thread(target=self._writer, name="laserpi-blackbox", daemon=True)
+            self.thread.start()
+
+    def write_now(self):
+        with self.lock:
+            self._flush_repeats()
+            lines = list(self.lines)
+            self.lines.clear()
+        if not lines:
+            return
+        try:
+            os.makedirs(self.folder, exist_ok=True)
+            if os.path.exists(self.path) and os.path.getsize(self.path) > self.max_bytes:
+                os.replace(self.path, os.path.join(self.folder, "blackbox.1.log"))
+            with open(self.path, "a") as f:
+                f.write("\n".join(lines) + "\n")
+        except OSError:
+            pass  # a full or read-only disk must never stop the laser
+
+    def _writer(self):
+        while True:
+            time.sleep(1.0)
+            self.write_now()
+
+
+_STATUS_NAMES = {206: "ok", 207: "rejected", 236: "finished", 238: "busy", 239: "power"}
+BLACKBOX = BlackBox(os.path.expanduser("~/diag"))
+
+
+def _patch_health():
+    """Record when the board last took a packet, what it last answered, and USB errors.
+    The laser page uses these to tell a slow job from a frozen board."""
+    try:
+        from meerk40t.lihuiyu import controller as ctl
+    except ImportError:
+        return
+    cls = ctl.LihuiyuController
+    if getattr(cls, "_laserpi_health", False):
+        return
+    send, update_status, update_state = cls._send_and_confirm_packet, cls.update_status, cls.update_state
+
+    def patched_send(self, packet, default_checksum):
+        try:
+            ok = send(self, packet, default_checksum)
+        except Exception as e:
+            _error(self, e)
+            raise
+        if packet:
+            text = packet.decode("latin-1", "replace")
+            if ok:
+                self._laserpi_last_packet = time.monotonic()
+                BLACKBOX.add("sent", text)
+            else:
+                BLACKBOX.add("NOT TAKEN", text)
+        return ok
+
+    def patched_status(self):
+        try:
+            update_status(self)
+        except Exception as e:
+            _error(self, e)
+            raise
+        st = getattr(self, "_status", None)
+        code = st[1] if st is not None and len(st) > 1 else None
+        now = time.monotonic()
+        if code != getattr(self, "_laserpi_status", None):
+            self._laserpi_status_since = now
+        self._laserpi_status, self._laserpi_status_at = code, now
+        BLACKBOX.status(code)
+
+    def patched_state(self, state):
+        if state != getattr(self, "state", None):
+            BLACKBOX.add("sender", str(state))
+        return update_state(self, state)
+
+    cls._send_and_confirm_packet = patched_send
+    cls.update_status = patched_status
+    cls.update_state = patched_state
+    cls._laserpi_health = True
+
+
+def _error(ctrl, e):
+    errors = getattr(ctrl, "_laserpi_errors", None)
+    if errors is None:
+        errors = ctrl._laserpi_errors = collections.deque(maxlen=50)
+    errors.append(time.monotonic())
+    BLACKBOX.add("USB ERROR", f"{type(e).__name__}: {e}")
+
+
+def _board(ctrl):
+    """How the laser board is doing, in seconds since things happened (None = never)."""
+    now = time.monotonic()
+
+    def ago(attr):
+        t = getattr(ctrl, attr, None)
+        return None if t is None else round(now - t, 1)
+    errors = getattr(ctrl, "_laserpi_errors", None) or ()
+    cls = type(ctrl)
+    return {
+        "since_packet": ago("_laserpi_last_packet"),
+        "status": getattr(ctrl, "_laserpi_status", None),
+        "status_for": ago("_laserpi_status_since"),
+        "status_age": ago("_laserpi_status_at"),
+        "errors_10s": sum(1 for t in errors if now - t < 10),
+        "since_error": round(now - errors[-1], 1) if errors else None,
+        "patched": bool(getattr(cls, "_laserpi_patched", False) and getattr(cls, "_laserpi_health", False)),
+    }
 
 
 def _patch_lihuiyu():
@@ -106,6 +271,15 @@ def _patch_lihuiyu():
     cls._laserpi_patched = True
 
 
+def _patches_on():
+    try:
+        from meerk40t.lihuiyu import controller as ctl
+    except ImportError:
+        return False
+    cls = ctl.LihuiyuController
+    return bool(getattr(cls, "_laserpi_patched", False) and getattr(cls, "_laserpi_health", False))
+
+
 def _job(job):
     loops = getattr(job, "loops", 1)
     item = {
@@ -134,12 +308,17 @@ def _jobinfo(kernel):
         buffered = len(ctrl)  # bytes still waiting to go to the laser board
     except Exception:
         buffered = None
+    try:
+        board = _board(ctrl) if ctrl is not None else None
+    except Exception:
+        board = None
     return {
         "jobs": [_job(job) for job in list(device.spooler.queue)],
         "buffered": buffered,
         "mock": bool(getattr(device, "mock", False)),
         "controller": str(getattr(ctrl, "state", "")),
         "laser_status": str(getattr(device, "laser_status", "")),
+        "board": board,
     }
 
 
@@ -150,6 +329,18 @@ def plugin(kernel, lifecycle=None):
         return
     _patch_tcp_server()
     _patch_lihuiyu()
+    _patch_health()
+    BLACKBOX.add("start", f"MeerK40t {_mk_version()} started, laserpi fixes " +
+                 ("on" if _patches_on() else "MISSING") +
+                 ("" if _mk_version() == MK_TESTED else f" (WARNING: fixes were tested on {MK_TESTED})"))
+
+    @kernel.console_command("blackbox", help="blackbox <note> : add a note to the black box log")
+    def blackbox(channel, _, remainder=None, **kwargs):
+        note = (remainder or "").strip()
+        if note:
+            BLACKBOX.add("note", note)
+        BLACKBOX.write_now()
+        channel("BLACKBOX " + BLACKBOX.path)
 
     @kernel.console_command("jobinfo", help="jobinfo : live job progress as JSON")
     def jobinfo(channel, _, **kwargs):

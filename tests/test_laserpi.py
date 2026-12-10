@@ -85,7 +85,81 @@ class Settings(unittest.TestCase):
 
     def test_limits_applied(self):
         got = app.clean_settings([{"index": 2, "kind": "Cut", "speed": 1000, "passes": 99}])
-        self.assertEqual(got, [(2, 100, 5)])
+        self.assertEqual(got, [(2, 100, 5, True)])
+
+
+class Watchdog(unittest.TestCase):
+    """Tells a slow job from a frozen board, and never stops a healthy one."""
+
+    def setUp(self):
+        app.WATCH["slowest"] = 10.0
+
+    def info(self, **board):
+        return {"jobs": [], "buffered": 0, "laser_status": "active", "board": board}
+
+    def test_healthy_job_is_left_alone(self):
+        self.assertIsNone(app.check_board(self.info(since_packet=0.5, status=206, status_for=1, status_age=0.1), 30))
+
+    def test_long_slow_move_is_not_a_freeze(self):
+        # busy for a minute at 10 mm/s: one long line could honestly take that long
+        self.assertIsNone(app.check_board(self.info(since_packet=60, status=238, status_for=60, status_age=0.1), 90))
+
+    def test_board_busy_far_too_long_is_a_freeze(self):
+        self.assertEqual(app.check_board(self.info(since_packet=200, status=238, status_for=200, status_age=0.1), 300),
+                         ("frozen", True))
+
+    def test_usb_errors_mean_board_lost(self):
+        self.assertEqual(app.check_board(self.info(since_packet=15, status=238, errors_10s=6), 20), ("board_lost", False))
+        # a few hiccups while packets still get through are normal
+        self.assertIsNone(app.check_board(self.info(since_packet=1, status=206, status_age=0.1, errors_10s=6), 20))
+
+    def test_sender_asleep_with_data_waiting(self):
+        i = self.info(since_packet=40, status=206, status_for=40, status_age=40)
+        i["buffered"] = 901
+        self.assertEqual(app.check_board(i, 60), ("stalled", True))
+
+    def test_limit_grows_for_slow_jobs(self):
+        app.WATCH["slowest"] = 5.0
+        slow = app.stuck_limit()
+        app.WATCH["slowest"] = 50.0
+        self.assertGreater(slow, app.stuck_limit())
+        self.assertGreaterEqual(app.stuck_limit(), 45)
+
+
+class Tracking(unittest.TestCase):
+    """Progress keeps going after MeerK40t drops the job from its list, until the laser is done."""
+
+    def setUp(self):
+        app.TRACK.update(name=None, started=None, estimate=None, done=None)
+        app.STOPPED[0] = False
+
+    def test_finishing_then_done(self):
+        job = {"label": "a.svg", "status": "Running", "elapsed": 10, "estimate": 100, "pass_done": 0, "passes": 1}
+        self.assertEqual(app.track({"jobs": [job]}, True)["name"], "a.svg")
+        fin = app.track({"jobs": []}, True)
+        self.assertEqual(fin["status"], "Finishing")
+        self.assertGreater(fin["left"], 80)
+        self.assertIsNone(app.track({"jobs": []}, False))
+        self.assertEqual(app.TRACK["done"]["name"], "a.svg")
+        self.assertFalse(app.TRACK["done"]["stopped"])
+
+
+class Placement(unittest.TestCase):
+    def test_must_stay_on_the_bed(self):
+        ok, err = app.clean_place({"x": 10, "y": 10, "scale": 2, "w": 100, "h": 50})
+        self.assertIsNone(err)
+        self.assertEqual(app.place_cmds(ok), ("element* scale 2.00000 2.00000", "element* position 10.00mm 10.00mm"))
+        self.assertIsNotNone(app.clean_place({"x": 550, "y": 10, "scale": 1, "w": 100, "h": 50})[1])
+        self.assertIsNotNone(app.clean_place({"x": 1, "y": 1, "scale": 0, "w": 1, "h": 1})[1])
+        self.assertIsNotNone(app.clean_place({"x": "a"})[1])
+
+    def test_no_scale_command_at_normal_size(self):
+        self.assertEqual(app.place_cmds({"x": 0, "y": 0, "scale": 1}), ("element* position 0.00mm 0.00mm",))
+        self.assertEqual(app.place_cmds(None), ())
+
+    def test_rows_can_be_switched_off(self):
+        got = app.clean_settings([{"index": 1, "kind": "Engrave", "speed": 40, "passes": 1, "on": False}])
+        self.assertEqual(got, [(1, 40, 1, False)])
 
 
 class Operations(unittest.TestCase):
@@ -105,7 +179,7 @@ class Operations(unittest.TestCase):
 
     def test_slow_speed_from_page_is_raised(self):
         got = app.clean_settings([{"index": 4, "kind": "Cut", "speed": 1, "passes": 1}])
-        self.assertEqual(got, [(4, 5, 1)])
+        self.assertEqual(got, [(4, 5, 1, True)])
 
     def test_busy_until_board_has_everything(self):
         self.assertTrue(app.info_busy({"jobs": [], "buffered": 813, "laser_status": "idle"}))
@@ -146,6 +220,17 @@ class BoardPackets(unittest.TestCase):
 
             def realtime_write(self, data):
                 return self
+
+            def _send_and_confirm_packet(self, packet, default_checksum):
+                if packet == b"boom":
+                    raise ConnectionError("Operation timed out")
+                return packet != b"refused"
+
+            def update_status(self):
+                self._status = [255, self.next_status]
+
+            def update_state(self, state):
+                self.state = state
 
             def _extract_packet_from_buffer(self, buffer):
                 n = min(30, len(buffer))
@@ -193,3 +278,77 @@ class BoardPackets(unittest.TestCase):
         with self.c._loop_cond:
             self.c._loop_cond.wait()  # nobody wakes it up: it must look again by itself
         self.assertLess(_t.monotonic() - start, 1.0)
+
+    def _health(self):
+        import tempfile
+        import laserpi_mk
+        laserpi_mk.BLACKBOX = laserpi_mk.BlackBox(tempfile.mkdtemp())
+        laserpi_mk._patch_health()
+        return laserpi_mk
+
+    def test_board_health_tracks_packets_status_and_errors(self):
+        lp = self._health()
+        self.assertIsNone(lp._board(self.c)["since_packet"])
+        self.assertTrue(self.c._send_and_confirm_packet(b"a" * 30, True))
+        self.c.next_status = 238
+        self.c.update_status()
+        self.c.update_status()
+        with self.assertRaises(ConnectionError):
+            self.c._send_and_confirm_packet(b"boom", True)
+        b = lp._board(self.c)
+        self.assertEqual(b["status"], 238)
+        self.assertLess(b["since_packet"], 1)
+        self.assertEqual(b["errors_10s"], 1)
+
+    def test_black_box_writes_a_readable_log(self):
+        lp = self._health()
+        self.c._send_and_confirm_packet(b"IPP" + b"F" * 27, True)
+        self.c._send_and_confirm_packet(b"refused", True)
+        self.c.next_status = 238
+        for _ in range(8):
+            self.c.update_status()
+        self.c.update_state("wait")
+        lp.BLACKBOX.write_now()
+        text = open(lp.BLACKBOX.path).read()
+        self.assertIn("sent IPPF", text)
+        self.assertIn("NOT TAKEN refused", text)
+        self.assertIn("board 238 busy", text)
+        self.assertIn("(same answer x7)", text)
+        self.assertIn("sender wait", text)
+
+
+class WatchdogActs(unittest.TestCase):
+    """When the board is stuck mid-job, the Pi stops it and tells the page why."""
+
+    def setUp(self):
+        self.saved = {k: getattr(app, k) for k in ("preparing", "mk_alive", "job_info", "stop_now", "save_incident", "note")}
+        app.preparing, app.mk_alive = (lambda: False), (lambda: True)
+        app.save_incident, app.note = (lambda kind: "incident.log"), (lambda text: None)
+        self.stops = []
+        app.stop_now = lambda: self.stops.append(1) or True
+        app.PROBLEM["now"], app.WATCH["seen"] = None, None
+        app.TRACK.update(name="a.svg", started=__import__("time").time() - 100, estimate=50, done=None)
+
+    def tearDown(self):
+        for k, v in self.saved.items():
+            setattr(app, k, v)
+        app.PROBLEM["now"] = None
+        app.TRACK.update(name=None, started=None, estimate=None, done=None)
+
+    def test_stalled_job_is_stopped_and_reported(self):
+        app.job_info = lambda fresh=False: {"jobs": [], "buffered": 900, "laser_status": "idle",
+                                            "board": {"since_packet": 60, "status": 206, "status_age": 60}}
+        app.watch_once()
+        self.assertEqual(self.stops, [])  # one odd reading isn't enough
+        app.watch_once()
+        self.assertEqual(self.stops, [1])
+        self.assertEqual(app.PROBLEM["now"]["kind"], "stalled")
+        app.watch_once()  # already reported: don't stop again
+        self.assertEqual(self.stops, [1])
+
+    def test_healthy_job_left_alone(self):
+        app.job_info = lambda fresh=False: {"jobs": [], "buffered": 900, "laser_status": "active",
+                                            "board": {"since_packet": 0.4, "status": 206, "status_age": 0.1}}
+        app.watch_once()
+        self.assertEqual(self.stops, [])
+        self.assertIsNone(app.PROBLEM["now"])

@@ -20,12 +20,17 @@ import xml.etree.ElementTree as ET
 
 from flask import Flask, jsonify, request, send_file
 
+VERSION = "2026.12.10"  # shown on the page; the page warns when it and the Pi don't match
+
 MK_HOST, MK_PORT = "127.0.0.1", 2323
 JOB_DIR = os.path.expanduser("~/jobs")
 JOB_FILE = os.path.join(JOB_DIR, "current.svg")
 RECENT_DIR = os.path.join(JOB_DIR, "recent")  # the last few designs, so they can be loaded again from the page
 RECENT_KEEP = 8
 BED_W, BED_H = 600, 400  # mm
+PLACE_FILE = os.path.join(JOB_DIR, "place.json")  # where the design was moved/resized to on the bed
+DIAG_DIR = os.path.expanduser("~/diag")  # black box log (written by the MeerK40t plugin) + saved incidents
+BASE_COLORS = {"#ff0000", "#0000ff", "#000000"}
 MK_CFG = os.path.expanduser("~/.config/MeerK40t/MeerK40t.cfg")
 
 # The laser settings every design starts from (saved in MeerK40t with "material save laserpi").
@@ -167,6 +172,155 @@ def job_progress(info):
             "pass": j.get("pass_done", 0) + 1, "passes": j.get("passes", 1)}
 
 
+# ---------------------------------------------------------------- job tracking
+# MeerK40t drops a job from its list as soon as it has turned it into laser commands, which can be
+# well before the laser is done. So the Pi remembers the job itself and keeps showing time left
+# until the laser board has finished.
+TRACK = {"name": None, "started": None, "estimate": None, "done": None}
+TRACK_LOCK = threading.Lock()
+
+
+def track(info, busy):
+    """Update the remembered job from a jobinfo answer. Returns the job for the page, or None."""
+    now = time.time()
+    with TRACK_LOCK:
+        if info and info.get("jobs"):
+            j = info["jobs"][0]
+            elapsed = j.get("elapsed") or 0
+            TRACK.update(name=j.get("label"), started=now - elapsed,
+                         estimate=j.get("estimate") or TRACK["estimate"])
+            return job_progress(info)
+        if busy and TRACK["started"] is not None:
+            elapsed = now - TRACK["started"]
+            est = TRACK["estimate"]
+            return {"name": TRACK["name"], "status": "Finishing", "elapsed": round(elapsed, 1),
+                    "estimate": est, "left": max(0.0, est - elapsed) if est else None,
+                    "progress": min(0.99, elapsed / est) if est else None, "pass": 1, "passes": 1}
+        if not busy and TRACK["started"] is not None:
+            TRACK["done"] = {"name": TRACK["name"], "secs": round(now - TRACK["started"]),
+                             "when": now, "stopped": STOPPED[0]}
+            TRACK.update(name=None, started=None, estimate=None)
+        return None
+
+
+STOPPED = [False]  # the last job was stopped (STOP, or by the watchdog) rather than finishing
+
+
+# ---------------------------------------------------------------- watchdog
+# Watches running jobs and steps in when the laser board stops making progress.
+PROBLEM = {"now": None}  # {"kind", "message", "when", "incident"} until the page dismisses it
+WATCH = {"slowest": 5.0, "seen": None}  # slowest speed in the running job (mm/s), set at START;
+                                        # "seen": what looked wrong at the last check
+BED_DIAG = math.hypot(BED_W, BED_H)
+
+
+def stuck_limit():
+    """Longest the board can honestly stay busy on one command: one straight move across the
+    whole bed at the job's slowest speed, plus a margin."""
+    return max(45.0, BED_DIAG / max(WATCH["slowest"], 1.0) + 15)
+
+
+def problem(kind, message):
+    incident = save_incident(kind)
+    PROBLEM["now"] = {"kind": kind, "message": message, "when": time.time(), "incident": incident}
+    app.logger.warning("watchdog: %s (%s)", kind, incident)
+
+
+def check_board(info, job_secs):
+    """What's wrong with a running job, as (kind, auto_stop), or None if it looks fine."""
+    b = info.get("board") or {}
+    since_packet = b.get("since_packet")
+    if since_packet is None:
+        since_packet = job_secs
+    # A USB hiccup now and then is normal (MeerK40t retries). Lots of them with nothing getting through is not.
+    if (b.get("errors_10s") or 0) >= 5 and (since_packet is None or since_packet > 10):
+        return "board_lost", False
+    if since_packet is None:
+        return None
+    limit = stuck_limit()
+    if b.get("status") == 238 and (b.get("status_for") or 0) > limit and since_packet > limit:
+        return "frozen", True
+    status_age = b.get("status_age")
+    if ((info.get("buffered") or 0) > 0 and since_packet > 20
+            and (status_age is None or status_age > 20)):
+        return "stalled", True
+    return None
+
+
+MESSAGES = {
+    "board_lost": "The laser board stopped answering the Pi. Turn the machine off and back on, "
+                  "wait a minute, then start again.",
+    "frozen": "The laser board froze in the middle of the job, so the Pi stopped it. "
+              "Press the corner button, then start again.",
+    "stalled": "The job stopped moving, so the Pi stopped it. Press the corner button, then start again.",
+    "stop_failed": " The Pi couldn't stop it: turn the machine's power switch OFF now.",
+}
+
+
+def watchdog():
+    while True:
+        time.sleep(2)
+        try:
+            watch_once()
+        except Exception:
+            app.logger.exception("watchdog")
+
+
+def watch_once():
+    if preparing() or MK_LOCK.locked() or not mk_alive():
+        return
+    info = job_info()
+    if info is None:
+        return
+    busy = info_busy(info)
+    track(info, busy)
+    if not busy or PROBLEM["now"] is not None:
+        return
+    started = TRACK["started"]
+    found = check_board(info, time.time() - started if started else None)
+    # Act only when the same thing looks wrong two checks in a row: one odd reading
+    # (e.g. right as a job starts) is not a frozen board.
+    seen, WATCH["seen"] = WATCH["seen"], found
+    if not found or found != seen:
+        return
+    kind, auto_stop = found
+    message = MESSAGES[kind]
+    if auto_stop:
+        note(f"watchdog: {kind}, stopping the job")
+        STOPPED[0] = True
+        try:
+            ok = stop_now()
+        except OSError:
+            ok = False
+        if not ok:
+            message += MESSAGES["stop_failed"]
+    problem(kind, message)
+
+
+def note(text):
+    """Put a line in the black box log (best effort: never holds anything up)."""
+    try:
+        mk("blackbox " + re.sub(r"[\r\n]+", " ", text)[:200], settle=0.2, limit=2)
+    except OSError:
+        pass
+
+
+def save_incident(kind):
+    """Keep a copy of the black box log from the moment something went wrong (the last 10)."""
+    try:
+        mk(f"blackbox incident: {kind}", settle=0.3, limit=3)  # also makes the plugin write it out now
+        src = os.path.join(DIAG_DIR, "blackbox.log")
+        if not os.path.exists(src):
+            return None
+        name = time.strftime("incident-%Y%m%d-%H%M%S-") + kind + ".log"
+        shutil.copyfile(src, os.path.join(DIAG_DIR, name))
+        for old in sorted(glob.glob(os.path.join(DIAG_DIR, "incident-*.log")))[:-10]:
+            os.remove(old)
+        return name
+    except OSError:
+        return None
+
+
 # START prepares the job in the background: designs with fill can take a minute or more to plan.
 START = {"thread": None, "since": 0.0, "error": None, "cancel": False}
 
@@ -186,6 +340,7 @@ def _prepare_and_burn():
             if "File loaded" not in out:
                 START["error"] = "The laser software couldn't read the design. Upload it again."
                 return
+            _mk(place_cmds(read_place()), 0.4, 15.0, None)
             _apply_settings(START["settings"])
             _enforce_min_speeds()
             out = _mk(("burn",), 1.0, 900, "Spooled Plan", abort=lambda: START["cancel"])
@@ -219,6 +374,7 @@ def _jobinfo_direct():
 def stop_now():
     """STOP never waits in line behind other work: it gets its own connection.
     Returns True only once the Pi has confirmed nothing is left to laser."""
+    STOPPED[0] = True
     if preparing():
         # Nothing is lasering yet. Restarting the laser software is the only sure way to
         # cancel a half-prepared job, so it can't start by itself a minute from now.
@@ -378,15 +534,26 @@ def status():
     if alive:
         try:
             busy = job_running()
-            job = job_progress(LAST_INFO[0]) if busy else None
+            job = track(LAST_INFO[0], busy)
         except OSError:
             alive = False
     prep = preparing()
     mode = practice_mode()
+    info = LAST_INFO[0] or {}
+    board = info.get("board") or {}
+    done = TRACK["done"]
     return jsonify(software=alive, laser=laser_plugged_in(), busy=busy or prep, job=job,
                    preparing=prep, prep_secs=round(time.time() - START["since"]) if prep else None,
-                   start_error=START["error"],
+                   start_error=START["error"], problem=PROBLEM["now"],
+                   done=done if done and time.time() - done["when"] < 600 else None,
+                   version=VERSION, fixes=board.get("patched") if info else None,
                    has_design=os.path.exists(JOB_FILE), practice=mode is not False, mode_known=mode is not None)
+
+
+@app.post("/api/problem/clear")
+def problem_clear():
+    PROBLEM["now"] = None
+    return jsonify(ok=True)
 
 
 @app.post("/api/mode")
@@ -420,6 +587,7 @@ def upload():
     if not f or not f.filename.lower().endswith(".svg"):
         return jsonify(error="Please choose an SVG file (it should end in .svg)."), 400
     f.save(JOB_FILE)
+    clear_place()
     result, error, code = load_design(os.path.basename(f.filename or "design.svg"))
     if error:
         return jsonify(error=error), code
@@ -451,7 +619,95 @@ def load_design(name):
     if not ops:
         return None, ("Nothing in this drawing will be lasered. Make the lines red (cut) "
                       "or blue (engrave lines), or fill shapes with black (engrave fill)."), 400
-    return dict(ops=ops, size=svg_size_mm(JOB_FILE), bed=[BED_W, BED_H], name=name), None, 200
+    odd = sorted({op["color"] for op in ops if op.get("color") and op["color"].lower() not in BASE_COLORS})
+    warnings = []
+    if odd:
+        warnings.append("Some lines aren't pure red, blue or black, so they got their own row in step 2. "
+                        "Check its settings, or recolour them in your drawing app.")
+    return dict(ops=ops, size=svg_size_mm(JOB_FILE), bbox=drawing_bbox(JOB_FILE), bed=[BED_W, BED_H],
+                name=name, warnings=warnings), None, 200
+
+
+def drawing_bbox(svg_path):
+    """Where the drawing itself sits on the bed, [x, y, width, height] in mm, or None.
+    Uses the same SVG reader as MeerK40t, so it matches where the laser will go."""
+    try:
+        from meerk40t.svgelements import SVG
+        bb = SVG.parse(svg_path, reify=True, ppi=96).bbox()
+    except Exception:
+        return None
+    if not bb:
+        return None
+    k = 25.4 / 96
+    x0, y0, x1, y1 = (v * k for v in bb)
+    return [round(x0, 2), round(y0, 2), round(x1 - x0, 2), round(y1 - y0, 2)]
+
+
+# ---------------------------------------------------------------- moving / resizing on the bed
+def read_place():
+    try:
+        with open(PLACE_FILE) as fh:
+            p = json.load(fh)
+        return {"x": float(p["x"]), "y": float(p["y"]), "scale": float(p["scale"])}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def clear_place():
+    try:
+        os.remove(PLACE_FILE)
+    except OSError:
+        pass
+
+
+def place_cmds(place):
+    """MeerK40t commands that resize the freshly loaded drawing, then put its top-left corner at x, y."""
+    if not place:
+        return ()
+    cmds = []
+    if abs(place["scale"] - 1) > 1e-4:
+        cmds.append(f"element* scale {place['scale']:.5f} {place['scale']:.5f}")
+    cmds.append(f"element* position {place['x']:.2f}mm {place['y']:.2f}mm")
+    return tuple(cmds)
+
+
+def clean_place(body):
+    """A placement from the page, checked: the drawing has to stay on the bed. Returns (place, error)."""
+    try:
+        x, y, scale = float(body["x"]), float(body["y"]), float(body["scale"])
+        w, h = float(body["w"]), float(body["h"])
+    except (KeyError, TypeError, ValueError):
+        return None, "The Pi didn't get a size and position it could read."
+    if not all(math.isfinite(v) for v in (x, y, scale, w, h)) or not 0.02 <= scale <= 50 or w <= 0 or h <= 0:
+        return None, "That size doesn't work. Try again."
+    if x < -0.5 or y < -0.5 or x + w > BED_W + 0.5 or y + h > BED_H + 0.5:
+        return None, f"That goes past the edge of the bed ({BED_W} × {BED_H} mm)."
+    return {"x": max(0.0, x), "y": max(0.0, y), "scale": scale}, None
+
+
+@app.post("/api/place")
+def place():
+    reason = busy_reason()
+    if reason:
+        return jsonify(error=reason), 409
+    if not os.path.exists(JOB_FILE):
+        return jsonify(error="Upload a design first."), 409
+    body = request.get_json(silent=True) or {}
+    if body.get("reset"):
+        clear_place()
+        pl = None
+    else:
+        pl, error = clean_place(body)
+        if error:
+            return jsonify(error=error), 400
+    out = mk("element* delete", BASE_OPS, f"load {JOB_FILE}", *place_cmds(pl),
+             settle=1.0, limit=45, until="File loaded")
+    if "File loaded" not in out:
+        return jsonify(error="The laser software couldn't reload the design. Upload it again."), 500
+    if pl:
+        with open(PLACE_FILE, "w") as fh:
+            json.dump(pl, fh)
+    return jsonify(ok=True, place=pl)
 
 
 def remember_design(result):
@@ -500,6 +756,7 @@ def recent_load():
     with open(os.path.join(RECENT_DIR, rid + ".json")) as fh:
         name = json.load(fh).get("name", "design.svg")
     shutil.copyfile(src, JOB_FILE)
+    clear_place()
     result, error, code = load_design(name)
     if error:
         return jsonify(error=error), code
@@ -527,7 +784,7 @@ def clean_settings(settings):
             continue
         if not 0 <= i < 100 or not math.isfinite(speed):
             continue
-        good.append((i, max(lo, min(hi, speed)), max(1, min(5, passes))))
+        good.append((i, max(lo, min(hi, speed)), max(1, min(5, passes)), s.get("on", True) is not False))
     return good
 
 
@@ -551,8 +808,10 @@ def _enforce_min_speeds():
 
 def _apply_settings(settings):
     cmds = []
-    for i, speed, passes in clean_settings(settings):
+    for i, speed, passes, on in clean_settings(settings):
         cmds += [f"operation{i} speed {speed}", f"operation{i} passes {passes}"]
+        if not on:
+            cmds.append(f"operation{i} disable")  # e.g. "cut again only": the other steps are skipped
     if cmds:
         _mk(cmds, 0.4, 15.0, None)
 
@@ -577,8 +836,16 @@ def start():
         problems = preflight()
         if problems:
             return jsonify(error=problems[0], problems=problems), 409
-        START.update(settings=(request.get_json(silent=True) or {}).get("settings"),
-                     since=time.time(), error=None, cancel=False)
+        settings = (request.get_json(silent=True) or {}).get("settings")
+        good = clean_settings(settings)
+        if good and not any(on for *_, on in good):
+            return jsonify(error="Everything is switched off in step 2. Turn on at least one row."), 409
+        WATCH["slowest"] = min([sp for _, sp, _, on in good if on] or [5.0])
+        PROBLEM["now"], STOPPED[0] = None, False
+        with TRACK_LOCK:
+            TRACK.update(name=None, started=None, estimate=None, done=None)
+        note("START " + ", ".join(f"op{i} {sp}mm/s x{n}{'' if on else ' OFF'}" for i, sp, n, on in good))
+        START.update(settings=settings, since=time.time(), error=None, cancel=False)
         START["thread"] = threading.Thread(target=_prepare_and_burn, daemon=True)
         START["thread"].start()  # preparing() is True from here on, so a second START is refused
         return jsonify(ok=True, preparing=True)
@@ -594,6 +861,7 @@ def mk_unreachable(e):
 
 @app.post("/api/stop")
 def stop():
+    note("STOP pressed")
     if not stop_now():
         return jsonify(error="The Pi couldn't confirm the laser stopped. "
                              "Turn the machine's power switch OFF now."), 500
@@ -602,12 +870,23 @@ def stop():
 
 @app.post("/api/home")
 def home():
+    """Back to the corner. During a job the page asks first, then sends stop=true:
+    the job is stopped, then the head goes to the corner."""
     reason = busy_reason()
     if reason:
-        return jsonify(error=reason), 409
+        if not (request.get_json(silent=True) or {}).get("stop"):
+            return jsonify(error=reason, busy=True), 409
+        note("corner button pressed during a job: stopping it first")
+        was_preparing = preparing()
+        if not stop_now():
+            return jsonify(error="The Pi couldn't stop the job. Turn the machine's power switch OFF now."), 500
+        if was_preparing:
+            return jsonify(ok=True, note="Stopped. The laser software is restarting: "
+                                         "press the corner button again in a few seconds.")
     mk("home", settle=0.5)
     return jsonify(ok=True)
 
 
 if __name__ == "__main__":
+    threading.Thread(target=watchdog, name="watchdog", daemon=True).start()
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", "80")), threaded=True)

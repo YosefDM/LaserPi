@@ -34,6 +34,7 @@ ALLOWED = {
     ("POST", "/api/start"), ("POST", "/api/stop"), ("POST", "/api/home"),
     ("POST", "/api/mode"),
     ("GET", "/api/recent"), ("POST", "/api/recent/load"),
+    ("POST", "/api/place"), ("POST", "/api/problem/clear"),
 }
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")

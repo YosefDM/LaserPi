@@ -15,7 +15,7 @@ Tablet (Chrome) --Bluetooth--> Raspberry Pi --USB--> Laser (M2 Nano)
 | Laser page | `site/` on Cloudflare Pages (laser.tabulasms.com) | The app on the tablet. Works offline once opened. Talks to the Pi over Web Bluetooth. |
 | Bluetooth bridge | `pi/ble/laserble.py` | Shows up as **LaserPi**. Passes the page's requests to the local web app. |
 | Web app | `pi/laserweb/app.py` (Flask, port 80) | Upload, outline, start, stop, home, practice/real mode. Drives MeerK40t. |
-| MeerK40t plugin | `pi/mk-plugin/` | Adds a `jobinfo` command (live job progress as JSON) and fixes MeerK40t's console port not coming back after a restart. |
+| MeerK40t plugin | `pi/mk-plugin/` | Adds `jobinfo` (live job progress and laser board health as JSON) and `blackbox` (the running log). Fixes two MeerK40t bugs that froze jobs, and the console port not coming back after a restart. |
 | MeerK40t | `pi/systemd/meerk40t.service` | The laser software, running with no screen. Console on `127.0.0.1:2323` (blocked from outside by `pi/system/laserpi.nft`). |
 | Command runner | `pi/webcmd/webcmd.py` (port 8080; the SD-card template carries an identical copy) | Setup-only shell in the browser. Remote access via Cloudflare Tunnel + Access at pi.tabulasms.com. |
 | SD card setup | `sd-card/` | cloud-init template + PowerShell script that writes it to the card. |
@@ -37,7 +37,42 @@ The laser starts in **practice mode**: START runs a pretend job and the laser ne
 
 The page and the Pi both check, before any job starts: the laser software is running, no other job is
 running, a design is loaded, and (in REAL mode) the laser's USB cable is plugged in. While a job runs, the
-left side shows live progress (time gone, time left) using MeerK40t's own time estimate.
+left side shows live progress (time gone, time left) using MeerK40t's own time estimate, all the way
+until the laser board has finished (MeerK40t drops the job from its list earlier than that).
+
+## Using the page
+
+- **Corner** button (top bar, always there): sends the head to its starting corner. During a job it asks
+  first, then stops the job and goes to the corner.
+- **Move and resize**: drag the design on the bed to move it, drag a corner to resize it (it never
+  stretches). Tap the size under the bed to type an exact width. Show outline traces the new spot.
+- **Material** (step 2): Cardboard (knob 20%, cut 10 mm/s) or Thin wood 3 mm (knob 40%, line 40 mm/s,
+  cut 8 mm/s x2). Changes you make are remembered per material.
+- **On/Off** on each row in step 2 skips that step for the next run.
+- After a job: **Run again**, or **Cut again only** (switches everything but CUT off; don't move the material).
+- Designs with colours other than pure red, blue and black get a warning and their own row.
+
+## When something goes wrong
+
+- **Watchdog**: while a job runs, the Pi watches the laser board. If the board stays busy far longer than
+  any single move could take, or the job stops moving with data still waiting, the Pi stops the job and
+  the page says why above the bed. If the board stops answering USB at all, the page says to switch the
+  machine off and on.
+- **Black box**: the MeerK40t plugin keeps a running log of everything sent to the board (and its answers)
+  in `~/diag/blackbox.log` on the Pi, written every second, so it survives the machine being switched off.
+  When the watchdog steps in, a copy is saved as `~/diag/incident-<date>-<kind>.log` (the last 10 are kept).
+- **Version check**: the page and the Pi both carry a version (`PAGE_VERSION` in the page, `VERSION` in
+  app.py). If they differ, the page says which one needs updating.
+
+## MeerK40t fixes (in the plugin)
+
+The plugin patches two MeerK40t 0.9.9100 bugs that froze jobs on the Pi, and these patches touch MeerK40t's
+insides, so keep MeerK40t at **0.9.9100** (the update script warns if it isn't):
+
+1. Half-written commands: on the slow Pi, MeerK40t padded part of a command with `F` filler and sent it,
+   and the M2 board froze on it. Now it waits for a full 30-byte packet while the job is still being written.
+2. Sender falling asleep: MeerK40t's sender could miss its wake-up call and sleep forever with the job half
+   done. Now it never sleeps longer than 0.1 s.
 
 ## Building the page
 
@@ -46,13 +81,25 @@ cd pi/laserweb
 python3 build.py        # makes index.html and copies it to site/
 ```
 
-Deploy `site/` to Cloudflare Pages (zip it, then upload under Create deployment). Copy `pi/laserweb/index.html`
-(built) and `app.py` to `/home/yosef/laserweb/` on the Pi.
+Commit and push. `.github/workflows/pages.yml` publishes `site/` to Cloudflare Pages on every push that
+changes it, once the repo has two Actions secrets: `CLOUDFLARE_API_TOKEN` (a token with "Cloudflare Pages:
+Edit") and `CLOUDFLARE_ACCOUNT_ID`. Until then: zip `site/` and upload it under Create deployment.
+
+## Updating the Pi
+
+One command on the Pi (it won't restart anything while a job is running):
+
+```
+bash <(curl -fsSL https://raw.githubusercontent.com/YosefDM/LaserPi/main/pi/tools/update.sh)
+```
+
+It downloads the latest version from GitHub, installs the web app, page, plugin and Bluetooth bridge,
+restarts them, and prints the version.
 
 ## Installing on the Pi (summary)
 
 ```
-python3 -m venv ~/mk-venv && ~/mk-venv/bin/pip install meerk40t pyusb pillow flask bless
+python3 -m venv ~/mk-venv && ~/mk-venv/bin/pip install meerk40t==0.9.9100 pyusb pillow flask bless
 ~/mk-venv/bin/pip install ./pi/mk-plugin     # then: sudo systemctl restart meerk40t
 sudo cp pi/system/97-k40-laser.rules /etc/udev/rules.d/
 sudo cp pi/system/laserpi.nft /etc/
