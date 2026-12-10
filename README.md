@@ -149,3 +149,11 @@ Cut and Engrave speeds can't go below 5 mm/s: at 1 mm/s the head barely moves, s
 ```
 python3 -m unittest discover -s tests      # needs flask installed
 ```
+
+## Fixing a Pi that can't get online (from the SD card)
+
+`sd-card/laserpi-fix.sh` + `sd-card/user-data.fix` run once on the Pi with no internet: they add the router's
+other Wi-Fi bands, install an update copied onto the card (`laserpi-update.tar.gz`, made with `git archive`),
+set up the LaserPi Wi-Fi, and write `laserpi-diag.txt` (network diagnostics) to the card after every boot.
+Copy them to the card's boot drive (user-data.fix as `user-data`), bump `instance-id` in `meta-data`, and put
+the two passwords in `laserpi-wifi.pass` and `laserpi-hotspot.pass` there (the script deletes them after use).

@@ -1,0 +1,15 @@
+#cloud-config
+# Re-run once (new instance-id in meta-data) only to run the fix script below.
+# The user, password, SSH and the laser services are already set up on the Pi and left as they are.
+hostname: laserpi
+manage_etc_hosts: true
+timezone: America/New_York
+users:
+  - name: yosef
+    groups: users,adm,dialout,audio,netdev,video,plugdev,cdrom,games,input,gpio,spi,i2c,render,sudo,lp
+    shell: /bin/bash
+    lock_passwd: false
+    sudo: ALL=(ALL) NOPASSWD:ALL
+ssh_pwauth: true
+runcmd:
+  - [bash, /boot/firmware/laserpi-fix.sh]
