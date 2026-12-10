@@ -63,6 +63,13 @@ sudo systemctl enable --now meerk40t laserweb laserble webcmd
 sudo systemctl restart meerk40t laserweb laserble webcmd   # picks up the copied files
 ```
 
+Then save the starting laser settings once (red = Cut, blue = Engrave, black = Raster), so every
+design starts from them instead of picking up extra settings from MeerK40t's built-in library:
+
+```
+python3 pi/tools/mkcmd.py "material load previous" "material save laserpi"
+```
+
 ## Secrets (not in this repo)
 
 - `/etc/webcmd.pass`: command runner password
@@ -73,6 +80,7 @@ sudo systemctl restart meerk40t laserweb laserble webcmd   # picks up the copied
 ## Safety
 
 Never leave the laser running alone. Water pump and exhaust fan on, lid closed, power at 30–40% to start.
+Cut and Engrave speeds can't go below 5 mm/s: at 1 mm/s the head barely moves, so the beam burns in one spot.
 
 ## Tests
 

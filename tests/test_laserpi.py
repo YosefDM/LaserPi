@@ -97,6 +97,21 @@ class Operations(unittest.TestCase):
         self.assertEqual([(o["index"], o["kind"], o["passes"]) for o in ops],
                          [(0, "Raster", 1), (1, "Engrave", 1), (2, "Cut", 2)])
 
+    def test_too_slow_ops_are_raised(self):
+        text = ("0: Raster=B2T 150.0mm/s @default #000000\n"
+                "3: 2X Cut 7.0mm/s @1000 #ff0000\n"
+                "4: Cut 1mm/s @1000 #ff0000\n")
+        self.assertEqual(app._min_speed_cmds(text), ["operation4 speed 5"])
+
+    def test_slow_speed_from_page_is_raised(self):
+        got = app.clean_settings([{"index": 4, "kind": "Cut", "speed": 1, "passes": 1}])
+        self.assertEqual(got, [(4, 5, 1)])
+
+    def test_busy_until_board_has_everything(self):
+        self.assertTrue(app.info_busy({"jobs": [], "buffered": 813, "laser_status": "idle"}))
+        self.assertTrue(app.info_busy({"jobs": [], "buffered": 0, "laser_status": "active"}))
+        self.assertFalse(app.info_busy({"jobs": [], "buffered": 0, "laser_status": "idle"}))
+
 
 class SetupFiles(unittest.TestCase):
     def test_sd_card_copy_of_webcmd_matches(self):

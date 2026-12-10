@@ -28,9 +28,14 @@ RECENT_KEEP = 8
 BED_W, BED_H = 600, 400  # mm
 MK_CFG = os.path.expanduser("~/.config/MeerK40t/MeerK40t.cfg")
 
+# The laser settings every design starts from (saved in MeerK40t with "material save laserpi").
+# Loading a design can make MeerK40t add extra settings from its built-in library (one of them
+# cuts red at 1 mm/s), and they'd stay for every design after. Starting fresh each time stops that.
+BASE_OPS = "material load laserpi"
+
 # Safe limits for the speed boxes (mm/s)
 LIMITS = {
-    "Cut": (5, 100),      # slower than this, the board can stall with the beam on
+    "Cut": (5, 100),      # at 1 mm/s the head barely moves and the beam burns one spot
     "Engrave": (5, 140),
     "Raster": (10, 500),
     "Image": (10, 500),
@@ -174,7 +179,7 @@ def preparing():
 def _prepare_and_burn():
     try:
         with MK_LOCK:
-            out = _mk(("element* delete", f"load {JOB_FILE}"), 1.0, 120, "File loaded",
+            out = _mk(("element* delete", BASE_OPS, f"load {JOB_FILE}"), 1.0, 120, "File loaded",
                       abort=lambda: START["cancel"])
             if START["cancel"]:
                 return
@@ -424,11 +429,15 @@ def upload():
 
 def load_design(name):
     """Load JOB_FILE into MeerK40t and describe it for the page. Returns (result, error, http_code)."""
-    out = mk("element* delete", f"load {JOB_FILE}", settle=1.0, limit=45, until="File loaded")
+    out = mk("element* delete", BASE_OPS, f"load {JOB_FILE}", settle=1.0, limit=45, until="File loaded")
     if "File loaded" not in out:
         return None, ("The laser software could not read this file. "
                       "Try exporting it again as a plain SVG."), 400
     op_text = mk("operations", settle=0.5).split("Operations:")[-1]
+    fix = _min_speed_cmds(op_text)
+    if fix:
+        mk(*fix, settle=0.4)
+        op_text = mk("operations", settle=0.5).split("Operations:")[-1]
     ops = parse_operations(op_text)
     counts = op_contents(mk("tree list", settle=0.5))
     listed = [l for l in op_text.splitlines() if re.match(r"^\s*\d+:", l)]
@@ -522,15 +531,20 @@ def clean_settings(settings):
     return good
 
 
-def _enforce_min_speeds():
-    """Last check before burning: no operation may be slower than its safe minimum,
-    even one the page didn't send a speed for."""
-    text = _mk(("operations",), 0.5, 10, None).split("Operations:")[-1]
+def _min_speed_cmds(op_text):
+    """Commands that raise any too-slow operation up to its safe minimum."""
     cmds = []
-    for op in parse_operations(text):
+    for op in parse_operations(op_text):
         lo = LIMITS.get(op["kind"], (1, 100))[0]
         if op["speed"] is not None and op["speed"] < lo:
             cmds.append(f"operation{op['index']} speed {lo}")
+    return cmds
+
+
+def _enforce_min_speeds():
+    """Last check before burning: no operation may be slower than its safe minimum,
+    even one the page didn't send a speed for."""
+    cmds = _min_speed_cmds(_mk(("operations",), 0.5, 10, None).split("Operations:")[-1])
     if cmds:
         _mk(cmds, 0.4, 15.0, None)
 
