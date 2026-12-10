@@ -1,13 +1,18 @@
 #!/bin/bash
 # One-time setup (safe to run again) of the Pi's own Wi-Fi network, "LaserPi", used only when the
 # home Wi-Fi isn't there. The tablet joins it and opens http://10.42.0.1/ to control the laser.
-# Run on the Pi from the repo folder:  sudo bash pi/tools/setup-hotspot.sh
+# Run on the Pi from the repo folder:  sudo bash pi/tools/setup-hotspot.sh [new-password]
+# With no password it keeps the one already set (or makes one up the first time).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 command -v nmcli >/dev/null || { echo "This needs NetworkManager (nmcli)."; exit 1; }
 
 PASSFILE=/etc/laserpi-hotspot.pass   # the Wi-Fi password lives only on the Pi, never in the repo
-if [ ! -s "$PASSFILE" ]; then
+if [ -n "${1:-}" ]; then
+  [ ${#1} -ge 8 ] && [ ${#1} -le 63 ] || { echo "The Wi-Fi password must be 8 to 63 characters."; exit 1; }
+  printf '%s' "$1" > "$PASSFILE"
+  chmod 600 "$PASSFILE"
+elif [ ! -s "$PASSFILE" ]; then
   tr -dc 'a-km-z2-9' </dev/urandom | head -c 10 > "$PASSFILE"
   chmod 600 "$PASSFILE"
 fi
