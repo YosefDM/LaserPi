@@ -137,7 +137,14 @@ class BoardPackets(unittest.TestCase):
         ctl.PACKET_SIZE = 30
 
         class LihuiyuController:
+            def __init__(self):
+                import threading
+                self._loop_cond = threading.Condition()
+
             def write(self, data):
+                return self
+
+            def realtime_write(self, data):
                 return self
 
             def _extract_packet_from_buffer(self, buffer):
@@ -178,3 +185,11 @@ class BoardPackets(unittest.TestCase):
         self.c._laserpi_last_write = 0
         self.assertEqual(self.c._extract_packet_from_buffer(b"LaMd")[1], 4)
         self.assertTrue(laserpi_mk._HOLD_SECS < 1)
+
+    def test_sender_never_sleeps_forever(self):
+        import time as _t
+        self.c.write(b"x")
+        start = _t.monotonic()
+        with self.c._loop_cond:
+            self.c._loop_cond.wait()  # nobody wakes it up: it must look again by itself
+        self.assertLess(_t.monotonic() - start, 1.0)
