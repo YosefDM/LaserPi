@@ -61,7 +61,7 @@ Wi-Fi first, Bluetooth as backup:
 2. **Bluetooth**: if the Pi doesn't answer over Wi-Fi for a few checks, the page offers Bluetooth.
    While on Bluetooth it keeps checking Wi-Fi every 20 s and switches back by itself.
 3. **The Pi's own Wi-Fi**: when the Pi can't find the home Wi-Fi, it starts its own network, **LaserPi**
-   (password in `/etc/laserpi-hotspot.pass` on the Pi; set up by `pi/tools/setup-hotspot.sh`, checked
+   (same password as the home Wi-Fi; stored only in `/etc/laserpi-hotspot.pass` on the Pi; set up by `pi/tools/setup-hotspot.sh`, checked
    every 30 s by `laserpi-wifi.timer`). Join it and open `http://10.42.0.1/`. Every 5 minutes with no
    tablet connected, the Pi looks for the home Wi-Fi again. On the home Wi-Fi without internet,
    `http://laserpi.local/` works too. (A secure page can't talk to a plain local address, so these open
