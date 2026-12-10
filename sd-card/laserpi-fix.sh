@@ -15,7 +15,7 @@ if [ -s "$B/laserpi-wifi.pass" ]; then
   nmcli radio wifi on; sleep 5
   nmcli dev wifi rescan; sleep 10
   nmcli -f SSID,CHAN,FREQ,SIGNAL,SECURITY dev wifi list > "$B/laserpi-wifi-scan.txt" 2>&1
-  nmcli -t -f SSID dev wifi list | grep '^TP-LINK_9ADA' | sort -u | while IFS= read -r ssid; do
+  nmcli -t -f SSID dev wifi list | grep '^TP-LINK_9AD' | sort -u | while IFS= read -r ssid; do
     name="laserpi-$ssid"
     case "$ssid" in *_5G) prio=5 ;; *) prio=10 ;; esac
     nmcli con delete "$name" >/dev/null 2>&1
