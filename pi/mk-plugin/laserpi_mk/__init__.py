@@ -7,6 +7,8 @@
 - Watches the laser board's health (last packet it took, its status, USB errors) for 'jobinfo'.
 - Black box: keeps a running log of everything sent to the board in ~/diag/blackbox.log,
   so a freeze can be looked at afterwards, even after the machine was switched off.
+- Headless rasterizer ('render-op/make_raster'): MeerK40t's built-in rasterizer only loads
+  with wxPython, so headless installs silently dropped black-fill (Raster) operations.
 """
 import collections
 import json
@@ -345,6 +347,206 @@ def _jobinfo(kernel):
     }
 
 
+_MAX_RASTER_PIXELS = 100_000_000
+
+
+def _color_rgba(color):
+    """Return ((r, g, b), alpha) for a visible MeerK40t Color, or None."""
+    if color is None or getattr(color, "value", None) is None:
+        return None
+    alpha = getattr(color, "alpha", 255)
+    if alpha is None or alpha <= 0:
+        return None
+    return (int(color.red), int(color.green), int(color.blue)), float(alpha) / 255.0
+
+
+def _signed_area(xs, ys):
+    n = len(xs)
+    s = 0.0
+    for i in range(n):
+        j = (i + 1) % n
+        s += xs[i] * ys[j] - xs[j] * ys[i]
+    return 0.5 * s
+
+
+def _make_raster(
+    nodes,
+    bounds,
+    width=None,
+    height=None,
+    bitmap=False,
+    step_x=1,
+    step_y=1,
+    keep_ratio=False,
+):
+    """Headless replacement for MeerK40t's wxPython LaserRender.make_raster.
+
+    Renders vector shapes (with even-odd and non-zero fill rules, plus strokes)
+    and embedded images to a Pillow RGB Image on a white background so Raster
+    (black-fill) operations work on a headless Pi without wxPython.
+    """
+    if bounds is None:
+        return None
+    import numpy as np
+    from PIL import Image, ImageDraw
+    from meerk40t.svgelements import Matrix
+
+    if step_x == 0:
+        step_x = 1
+    if step_y == 0:
+        step_y = 1
+
+    _nodes = [nodes] if not isinstance(nodes, (tuple, list)) else list(nodes)
+    x_min = float("inf")
+    y_min = float("inf")
+    x_max = -float("inf")
+    y_max = -float("inf")
+    for item in _nodes:
+        bb = getattr(item, "paint_bounds", None)
+        if bb is None:
+            bb = getattr(item, "bounds", None)
+        if bb is None:
+            continue
+        if bb[0] < x_min:
+            x_min = bb[0]
+        if bb[1] < y_min:
+            y_min = bb[1]
+        if bb[2] > x_max:
+            x_max = bb[2]
+        if bb[3] > y_max:
+            y_max = bb[3]
+    if not (math.isfinite(x_min) and math.isfinite(y_min) and math.isfinite(x_max) and math.isfinite(y_max)):
+        x_min, y_min, x_max, y_max = bounds
+
+    raster_width = max(x_max - x_min, 1.0)
+    raster_height = max(y_max - y_min, 1.0)
+    if width is None:
+        width = raster_width / step_x
+    if height is None:
+        height = raster_height / step_y
+    width = max(abs(width), 1.0) * (-1.0 if width < 0 else 1.0)
+    height = max(abs(height), 1.0) * (-1.0 if height < 0 else 1.0)
+    w = max(int(math.ceil(abs(width))), 1)
+    h = max(int(math.ceil(abs(height))), 1)
+    if w * h > _MAX_RASTER_PIXELS:
+        raise MemoryError("Raster too large.")
+
+    scale_x = width / raster_width if raster_width else 1.0
+    scale_y = height / raster_height if raster_height else 1.0
+    if keep_ratio:
+        scale_x = min(scale_x, scale_y)
+        scale_y = scale_x
+
+    matrix = Matrix()
+    matrix.post_translate(-x_min, -y_min)
+    matrix.post_scale(scale_x, scale_y)
+    if scale_y < 0:
+        matrix.pre_translate(0, -raster_height)
+    if scale_x < 0:
+        matrix.pre_translate(-raster_width, 0)
+
+    arr = np.full((h, w, 3), 255, dtype=np.uint8)
+    avg_scale = 0.5 * (abs(scale_x) + abs(scale_y))
+
+    for node in _nodes:
+        ntype = getattr(node, "type", "")
+        if ntype in ("elem image", "image raster"):
+            src = getattr(node, "active_image", None) or getattr(node, "image", None)
+            if src is None:
+                continue
+            total = Matrix(getattr(node, "matrix", Matrix()))
+            total.post_cat(matrix)
+            try:
+                inv = Matrix(total)
+                inv.inverse()
+            except Exception:
+                continue
+            warped = src.convert("RGBA").transform(
+                (w, h),
+                Image.Transform.AFFINE,
+                (inv.a, inv.c, inv.e, inv.b, inv.d, inv.f),
+                resample=Image.Resampling.BILINEAR,
+            )
+            warr = np.asarray(warped, dtype=np.float32)
+            alpha = warr[:, :, 3:4] / 255.0
+            arr = (arr.astype(np.float32) * (1.0 - alpha) + warr[:, :, :3] * alpha).astype(np.uint8)
+            continue
+
+        as_geom = getattr(node, "as_geometry", None)
+        if as_geom is None:
+            continue
+        geom = as_geom()
+        if geom is None or len(geom) == 0:
+            continue
+        geom = geom.as_transformed(matrix)
+        subpaths = []
+        for sub in geom.as_contiguous():
+            pts_c = list(sub.as_equal_interpolated_points(distance=1.5))
+            if len(pts_c) >= 2:
+                subpaths.append(([p.real for p in pts_c], [p.imag for p in pts_c]))
+        if not subpaths:
+            continue
+
+        fill_info = _color_rgba(getattr(node, "fill", None))
+        if fill_info is not None:
+            rgb, alpha = fill_info
+            evenodd = getattr(node, "fillrule", 1) == 1
+            acc = np.zeros((h, w), dtype=np.uint8 if evenodd else np.int16)
+            for xs, ys in subpaths:
+                if len(xs) < 3:
+                    continue
+                bx0 = max(0, int(math.floor(min(xs))) - 1)
+                by0 = max(0, int(math.floor(min(ys))) - 1)
+                bx1 = min(w, int(math.ceil(max(xs))) + 2)
+                by1 = min(h, int(math.ceil(max(ys))) + 2)
+                if bx1 <= bx0 or by1 <= by0:
+                    continue
+                sub_img = Image.new("L", (bx1 - bx0, by1 - by0), 0)
+                ImageDraw.Draw(sub_img).polygon(
+                    [(x - bx0, y - by0) for x, y in zip(xs, ys)], fill=1
+                )
+                sub_arr = np.asarray(sub_img, dtype=np.uint8)
+                if evenodd:
+                    acc[by0:by1, bx0:bx1] ^= sub_arr
+                else:
+                    sign = 1 if _signed_area(xs, ys) >= 0 else -1
+                    acc[by0:by1, bx0:bx1] += sign * sub_arr.astype(np.int16)
+            mask = acc != 0
+            if alpha >= 1.0:
+                arr[mask] = rgb
+            else:
+                arr[mask] = (
+                    arr[mask].astype(np.float32) * (1.0 - alpha)
+                    + np.array(rgb, dtype=np.float32) * alpha
+                ).astype(np.uint8)
+
+        stroke_info = _color_rgba(getattr(node, "stroke", None))
+        if stroke_info is not None:
+            rgb, alpha = stroke_info
+            raw_sw = getattr(node, "implied_stroke_width", None)
+            if raw_sw is None:
+                raw_sw = getattr(node, "stroke_width", 0) or 0
+            sw = max(1, int(round(float(raw_sw) * avg_scale)))
+            if alpha >= 1.0:
+                canvas = Image.fromarray(arr)
+                draw = ImageDraw.Draw(canvas)
+                for xs, ys in subpaths:
+                    draw.line(list(zip(xs, ys)), fill=rgb, width=sw, joint="curve")
+                arr = np.asarray(canvas).copy()
+            else:
+                smask = Image.new("L", (w, h), 0)
+                sdraw = ImageDraw.Draw(smask)
+                for xs, ys in subpaths:
+                    sdraw.line(list(zip(xs, ys)), fill=1, width=sw, joint="curve")
+                m = np.asarray(smask) != 0
+                arr[m] = (
+                    arr[m].astype(np.float32) * (1.0 - alpha)
+                    + np.array(rgb, dtype=np.float32) * alpha
+                ).astype(np.uint8)
+
+    return Image.fromarray(arr, mode="RGB")
+
+
 def plugin(kernel, lifecycle=None):
     if lifecycle == "preregister":
         _patch_tcp_server()
@@ -353,8 +555,13 @@ def plugin(kernel, lifecycle=None):
     _patch_tcp_server()
     _patch_lihuiyu()
     _patch_health()
+    raster_added = False
+    if kernel.root.lookup("render-op/make_raster") is None:
+        kernel.root.register("render-op/make_raster", _make_raster)
+        raster_added = True
     BLACKBOX.add("start", f"MeerK40t {_mk_version()} started, laserpi fixes " +
                  ("on" if _patches_on() else "MISSING") +
+                 (", headless raster on" if raster_added else "") +
                  ("" if _mk_version() == MK_TESTED else f" (WARNING: fixes were tested on {MK_TESTED})"))
 
     @kernel.console_command("blackbox", help="blackbox <note> : add a note to the black box log")

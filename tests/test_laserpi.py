@@ -395,3 +395,67 @@ class WatchdogActs(unittest.TestCase):
         self.assertEqual(self.stops, [])
         self.assertIsNone(app.PROBLEM["now"])
 
+
+class HeadlessRaster(unittest.TestCase):
+    """Black-fill (Raster) operations render without wxPython, preserving holes and strokes."""
+
+    def setUp(self):
+        try:
+            import numpy  # noqa: F401
+            from PIL import Image  # noqa: F401
+            from meerk40t.core.geomstr import Geomstr  # noqa: F401
+            from meerk40t.svgelements import Color, Path  # noqa: F401
+        except ImportError:
+            self.skipTest("meerk40t/PIL/numpy not installed")
+        sys.path.insert(0, os.path.join(ROOT, "pi", "mk-plugin"))
+
+    def _node(self, d, fill="#000000", stroke=None, fillrule=1, stroke_width=2):
+        from meerk40t.core.geomstr import Geomstr
+        from meerk40t.svgelements import Color, Path
+
+        geom = Geomstr.svg(Path(d))
+        bb = geom.bbox()
+
+        class FakeNode:
+            type = "elem path"
+            bounds = bb
+            paint_bounds = bb
+
+            def as_geometry(self_inner):
+                return geom
+
+        n = FakeNode()
+        n.fill = Color(fill) if fill else None
+        n.stroke = Color(stroke) if stroke else None
+        n.fillrule = fillrule
+        n.stroke_width = stroke_width
+        return n
+
+    def test_evenodd_preserves_inner_hole(self):
+        import laserpi_mk
+
+        # 100x100 square with a 40x40 hole in the middle
+        n = self._node("M0,0 L100,0 L100,100 L0,100 Z M30,30 L70,30 L70,70 L30,70 Z", fillrule=1)
+        img = laserpi_mk._make_raster([n], n.bounds, step_x=1, step_y=1)
+        self.assertEqual(img.size, (100, 100))
+        self.assertEqual(img.getpixel((10, 10)), (0, 0, 0))      # filled ring
+        self.assertEqual(img.getpixel((50, 50)), (255, 255, 255))  # white hole
+
+    def test_nonzero_opposite_winding_hole(self):
+        import laserpi_mk
+
+        # Outer CW, inner CCW -> hole under nonzero rule
+        n = self._node("M0,0 L100,0 L100,100 L0,100 Z M30,30 L30,70 L70,70 L70,30 Z", fillrule=0)
+        img = laserpi_mk._make_raster([n], n.bounds, step_x=1, step_y=1)
+        self.assertEqual(img.getpixel((10, 10)), (0, 0, 0))
+        self.assertEqual(img.getpixel((50, 50)), (255, 255, 255))
+
+    def test_stroke_only_renders(self):
+        import laserpi_mk
+
+        n = self._node("M0,0 L100,0 L100,100 L0,100 Z", fill=None, stroke="#000000", stroke_width=4)
+        img = laserpi_mk._make_raster([n], n.bounds, step_x=1, step_y=1)
+        self.assertEqual(img.getpixel((50, 1)), (0, 0, 0))        # stroked edge
+        self.assertEqual(img.getpixel((50, 50)), (255, 255, 255))  # unfilled center
+
+
