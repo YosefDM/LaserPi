@@ -426,9 +426,9 @@
 const $ = (id) => document.getElementById(id);
 const ic = (n) => `<svg class="i"><use href="#i-${n}"/></svg>`;
 const KIND = {
-  Cut:     { icon: "cut", name: "CUT", what: "red lines", min: 1, max: 100, start: 10, slow: "Deeper", fast: "Lighter",
+  Cut:     { icon: "cut", name: "CUT", what: "red lines", min: 5, max: 100, start: 10, slow: "Deeper", fast: "Lighter",
              presets: [["Cardboard", 15], ["Thin wood", 10], ["3 mm wood", 6]], more: "Not through? Try 2" },
-  Engrave: { icon: "line", name: "LINE", what: "blue lines", min: 1, max: 140, start: 25, slow: "Darker", fast: "Lighter",
+  Engrave: { icon: "line", name: "LINE", what: "blue lines", min: 5, max: 140, start: 25, slow: "Darker", fast: "Lighter",
              presets: [["Dark", 15], ["Normal", 25], ["Light", 40]], more: "" },
   Raster:  { icon: "fill", name: "FILL", what: "black shapes", min: 10, max: 500, start: 200, slow: "Darker", fast: "Lighter",
              presets: [["Dark", 120], ["Normal", 200], ["Light", 320]], more: "" },
@@ -477,20 +477,22 @@ async function bleOpen() {
 async function bleConnect() {
   if (!dev) {
     dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [SVC] }, { namePrefix: "LaserPi" }, { namePrefix: "laserpi" }], optionalServices: [SVC] });
-    dev.addEventListener("gattserverdisconnected", () => { ble = null; btChip(); showConnect(true); });
+    dev.addEventListener("gattserverdisconnected", () => { if (dev.gatt.connected) return; ble = null; btChip(); showConnect(true); });
   }
   await bleOpen();
 }
 const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), ms))]);
 function bleBroken() {
   // The link stopped answering: drop it so the page never waits forever, and ask to reconnect.
-  const d = dev; ble = null; pending = null;
+  const d = dev, p = pending; ble = null; pending = null;
+  if (p) p.reject(bleError("Lost the Bluetooth connection. Reconnect, then check the top bar before trying again."));
   try { if (d && d.gatt.connected) d.gatt.disconnect(); } catch (e) {}
   btChip(); showConnect(true);
 }
 let bleSeq = 0;
 function bleError(text) { const e = new Error(text); e.ble = true; return e; }
-function bleSend(obj, onProgress) {
+const SLOW_PATHS = /\/api\/(upload|outline|recent\/load)$/;
+function bleSend(obj, onProgress, waitMs) {
   const run = async () => {
     if (!ble) throw bleError("Not connected to the laser. Tap the Bluetooth chip at the top to connect.");
     const id = ++bleSeq;
@@ -514,8 +516,8 @@ function bleSend(obj, onProgress) {
     return new Promise((resolve, reject) => {
       pending = { resolve, reject, id };
       setTimeout(() => {
-        if (pending) { pending = null; bleBroken(); reject(bleError("The laser didn't answer over Bluetooth. Reconnect, then check the top bar before trying again.")); }
-      }, 90000);
+        if (pending && pending.id === id) { pending = null; bleBroken(); reject(bleError("The laser didn't answer over Bluetooth. Reconnect, then check the top bar before trying again.")); }
+      }, waitMs || (SLOW_PATHS.test(obj.path) ? 90000 : 20000));
     });
   };
   const p = queue.then(run, run); queue = p.catch(() => {}); return p;
@@ -568,6 +570,17 @@ function showConnect(lost) {
     $("bConnect").disabled = true;
   }
 }
+// When the tablet's screen turns off, Android often drops the Bluetooth link without telling
+// the page. So when the page comes back, check the link, and reconnect by itself if it's gone.
+let hiddenAt = 0;
+document.addEventListener("visibilitychange", async () => {
+  if (document.hidden) { hiddenAt = Date.now(); return; }
+  if (!BLE_MODE || !dev || Date.now() - hiddenAt < 5000) return;
+  if (ble) {
+    try { await bleSend({ method: "GET", path: "/api/status" }, null, 6000); return; } catch (e) {}
+  }
+  try { await bleOpen(); $("connect").classList.add("hidden"); } catch (e) { showConnect(true); }
+});
 async function doConnect() {
   $("bConnect").disabled = true; $("cErr").textContent = "";
   try { await bleConnect(); $("connect").classList.add("hidden"); }

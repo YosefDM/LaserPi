@@ -30,8 +30,8 @@ MK_CFG = os.path.expanduser("~/.config/MeerK40t/MeerK40t.cfg")
 
 # Safe limits for the speed boxes (mm/s)
 LIMITS = {
-    "Cut": (1, 100),
-    "Engrave": (1, 140),
+    "Cut": (5, 100),      # slower than this, the board can stall with the beam on
+    "Engrave": (5, 140),
     "Raster": (10, 500),
     "Image": (10, 500),
 }
@@ -132,12 +132,18 @@ def job_info(fresh=False):
     return info
 
 
+def info_busy(info):
+    """A job counts as running until the laser board has been sent every last bit of it.
+    MeerK40t empties its job list early, while data is still waiting to go to the board."""
+    return bool(info["jobs"]) or (info.get("buffered") or 0) > 0 or info.get("laser_status") == "active"
+
+
 def job_running():
     if MK_LOCK.locked():
         info = LAST_INFO[0]  # never wait behind an upload: answer from the last check
-        return bool(info["jobs"]) if info is not None else LAST_BUSY[0]
+        return info_busy(info) if info is not None else LAST_BUSY[0]
     info = job_info()
-    LAST_BUSY[0] = bool(info["jobs"]) if info is not None else _job_running()
+    LAST_BUSY[0] = info_busy(info) if info is not None else _job_running()
     return LAST_BUSY[0]
 
 
@@ -176,6 +182,7 @@ def _prepare_and_burn():
                 START["error"] = "The laser software couldn't read the design. Upload it again."
                 return
             _apply_settings(START["settings"])
+            _enforce_min_speeds()
             out = _mk(("burn",), 1.0, 900, "Spooled Plan", abort=lambda: START["cancel"])
         if START["cancel"]:
             return
@@ -221,7 +228,7 @@ def stop_now():
     for _ in range(8):
         time.sleep(0.3)
         info = _jobinfo_direct()
-        if info is not None and not info["jobs"]:
+        if info is not None and not info_busy(info):
             LAST_INFO[0], LAST_BUSY[0] = info, False
             return True
     return False
@@ -513,6 +520,19 @@ def clean_settings(settings):
             continue
         good.append((i, max(lo, min(hi, speed)), max(1, min(5, passes))))
     return good
+
+
+def _enforce_min_speeds():
+    """Last check before burning: no operation may be slower than its safe minimum,
+    even one the page didn't send a speed for."""
+    text = _mk(("operations",), 0.5, 10, None).split("Operations:")[-1]
+    cmds = []
+    for op in parse_operations(text):
+        lo = LIMITS.get(op["kind"], (1, 100))[0]
+        if op["speed"] is not None and op["speed"] < lo:
+            cmds.append(f"operation{op['index']} speed {lo}")
+    if cmds:
+        _mk(cmds, 0.4, 15.0, None)
 
 
 def _apply_settings(settings):
