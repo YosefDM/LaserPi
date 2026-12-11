@@ -50,7 +50,7 @@
   .left h3 { margin: 0; font-size: 17px; display: flex; align-items: center; gap: 8px; }
   .left h3 span { color: var(--soft); font-weight: 500; font-size: 14px; }
   .bedbox { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; container-type: size; }
-  .bed { position: relative; width: min(100cqw, 150cqh); aspect-ratio: 600 / 400; background: #2b2926; border-radius: 12px; overflow: hidden;
+  .bed { position: relative; width: min(100cqw, 150cqh); aspect-ratio: 300 / 200; background: #2b2926; border-radius: 12px; overflow: hidden;
          background-image: linear-gradient(rgba(255,255,255,.07) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.07) 1px, transparent 1px); background-size: 8.333% 12.5%; }
   .bed .mat { position: absolute; z-index: 2; left: 0; top: 0; background: #e9d3ae; box-shadow: 0 0 0 2px #fff8; }
   .bed img { position: absolute; z-index: 2; left: 0; top: 0; pointer-events: none; }
@@ -304,7 +304,7 @@
         <div class="empty" id="empty"><div><svg class="i"><use href="#i-image"/></svg>Your design will show up here</div></div>
         <div class="mat hidden" id="mat"></div><img id="prev" class="hidden" alt="Your design">
         <div class="sel hidden" id="sel"><i class="h tl" data-h="tl"></i><i class="h tr" data-h="tr"></i><i class="h bl" data-h="bl"></i><i class="h br" data-h="br"></i><span class="szl" id="szl"></span></div>
-        <span class="dims">600 × 400 mm</span>
+        <span class="dims" id="bedDims">300 × 200 mm</span>
       </div>
     </div>
     <div class="facts" id="facts"></div>
@@ -360,7 +360,7 @@
       <div class="tips">
         <div class="tip"><svg class="i"><use href="#i-ruler"/></svg><span>Units set to <b>mm</b>, real size</span></div>
         <div class="tip"><svg class="i"><use href="#i-corner"/></svg><span>Draw at the <b>top-left</b> of the page</span></div>
-        <div class="tip"><svg class="i"><use href="#i-frame"/></svg><span>Max <b>600 × 400 mm</b></span></div>
+        <div class="tip"><svg class="i"><use href="#i-frame"/></svg><span>Max <b id="bedMax">300 × 200 mm</b></span></div>
       </div>
     </div>
 
@@ -457,7 +457,7 @@
     <div class="big"><svg class="i" style="color:var(--ink)"><use href="#i-size"/></svg></div>
     <h3>Set the size</h3>
     <p>Width in mm. The height changes to match.</p>
-    <input type="number" id="szW" min="5" max="600" step="1" inputmode="decimal">
+    <input type="number" id="szW" min="5" max="300" step="1" inputmode="decimal">
     <div class="alt" id="szAlt"></div>
     <div class="row">
       <button id="szNo" style="background:#e9e1d3">Cancel</button>
@@ -726,6 +726,7 @@ async function refresh() {
     const pct = s.job && s.job.progress != null ? " · " + Math.round(s.job.progress * 100) + "%" : "";
     chip("cJob", s.busy ? "busy" : "", s.busy ? "Job running" + pct : "No job running");
     showMode(s.practice, s.mode_known !== false);
+    if (s.bed) setBed(s.bed);
     sysState = s; updateSys(); showJob(s); showBanner(s);
     if (!recentChecked) { recentChecked = true; loadRecentList(); }
     if (s.start_error && s.start_error !== shownStartError) { shownStartError = s.start_error; msg($("startMsg"), "err", ic("alert") + s.start_error); }
@@ -972,14 +973,29 @@ $("file").addEventListener("change", async () => {
 });
 
 // ---------- the design on the bed: drag it to move it, drag a corner to resize it
-const BED = [600, 400];
+let BED = [300, 200];
 let design = null;     // doc: page size in mm, box: where the drawing itself is (x, y, w, h in mm), picture: shown?
 let place = null;      // where the drawing's top-left corner is now (mm), and how much bigger than drawn
 let committed = null;  // the last placement the Pi accepted
+function setBed(b) {
+  if (!Array.isArray(b) || b.length !== 2) return;
+  const bw = Math.round(+b[0]), bh = Math.round(+b[1]);
+  if (!(bw >= 50 && bh >= 50) || (bw === BED[0] && bh === BED[1])) return;
+  BED = [bw, bh];
+  const bed = $("bed");
+  bed.style.aspectRatio = `${bw} / ${bh}`;
+  bed.style.width = `min(100cqw, ${(bw / bh * 100).toFixed(2)}cqh)`;
+  const label = `${bw} × ${bh} mm`;
+  $("bedDims").textContent = label;
+  $("bedMax").textContent = label;
+  $("szW").max = bw;
+  if (design) drawPlace();
+}
 const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
 const pct = (v, of) => (v / of * 100) + "%";
 const inch = (mm) => (mm / 25.4).toFixed(1);
 function newDesign(j) {
+  if (j.bed) setBed(j.bed);
   const box = j.bbox || (j.size ? [0, 0, j.size[0], j.size[1]] : null);
   design = { doc: j.size, box, picture: !(BLE_MODE && !localUrl) };
   place = box ? { x: box[0], y: box[1], scale: 1 } : null;
@@ -1014,7 +1030,7 @@ function drawPlace() {
   facts.innerHTML = `<button class="fact btn" id="bSize" title="Type an exact size">${ic("size")}${Math.round(w)} × ${Math.round(h)} mm` +
       ` <span style="color:var(--soft);font-weight:500">(${inch(w)} × ${inch(h)} in)</span></button>` +
     (fits && !tiny ? `<div class="fact good">${ic("check")}Fits on the bed</div>` : "") +
-    (!fits ? `<div class="fact badf">${ic("x")}Goes past the edge. Max is 600 × 400 mm.</div>` : "") +
+    (!fits ? `<div class="fact badf">${ic("x")}Goes past the edge. Max is ${BED[0]} × ${BED[1]} mm.</div>` : "") +
     (tiny ? `<div class="fact badf">${ic("x")}Very tiny. Were units set to mm?</div>` : "") +
     (!design.picture ? `<div class="fact">${ic("image")}No picture for recent designs</div>` : "");
   $("bSize").onclick = openSize;

@@ -506,4 +506,18 @@ class HeadlessRaster(unittest.TestCase):
         self.assertLess(bb[1], -1.0)
         self.assertGreater(bb[3], 1.0)
 
+    def test_bed_size_from_cfg(self):
+        old_cfg = app.MK_CFG
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                p = os.path.join(d, "MeerK40t.cfg")
+                open(p, "w").write("[/]\nactivated_device = lhystudios1\n[lhystudios1]\nbedwidth = 320mm\nbedheight = 200mm\n")
+                app.MK_CFG = p
+                self.assertEqual(app.bed_size(), (320, 200))
+                app.MK_CFG = os.path.join(d, "missing.cfg")
+                self.assertEqual(app.bed_size(), (300, 200))
+        finally:
+            app.MK_CFG = old_cfg
+
+
 

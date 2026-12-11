@@ -27,7 +27,7 @@ JOB_DIR = os.path.expanduser("~/jobs")
 JOB_FILE = os.path.join(JOB_DIR, "current.svg")
 RECENT_DIR = os.path.join(JOB_DIR, "recent")  # the last few designs, so they can be loaded again from the page
 RECENT_KEEP = 8
-BED_W, BED_H = 600, 400  # mm
+BED_W, BED_H = 300, 200  # mm (K40 default; overridden by MeerK40t.cfg bedwidth/bedheight)
 PLACE_FILE = os.path.join(JOB_DIR, "place.json")  # where the design was moved/resized to on the bed
 DIAG_DIR = os.path.expanduser("~/diag")  # black box log (written by the MeerK40t plugin) + saved incidents
 BASE_COLORS = {"#ff0000", "#0000ff", "#000000"}
@@ -104,6 +104,31 @@ def mk_device():
     c.optionxform = str
     c.read(MK_CFG)
     return c, c["/"].get("activated_device", "lhystudios") if c.has_section("/") else "lhystudios"
+
+
+def _parse_mm(val):
+    if not val:
+        return None
+    m = re.match(r"^\s*([0-9]+(?:\.[0-9]+)?)\s*(mm|cm|in|)\s*$", str(val).strip(), re.I)
+    if not m:
+        return None
+    n, unit = float(m.group(1)), m.group(2).lower()
+    mm = n * (10.0 if unit == "cm" else 25.4 if unit == "in" else 1.0)
+    return round(mm) if 50 <= mm <= 2000 else None
+
+
+def bed_size():
+    """Bed (width, height) in mm from MeerK40t.cfg, falling back to (BED_W, BED_H)."""
+    try:
+        c, dev = mk_device()
+        if c.has_section(dev):
+            bw = _parse_mm(c.get(dev, "bedwidth", fallback=""))
+            bh = _parse_mm(c.get(dev, "bedheight", fallback=""))
+            if bw and bh:
+                return bw, bh
+    except Exception:
+        pass
+    return BED_W, BED_H
 
 
 def practice_mode():
@@ -211,13 +236,10 @@ STOPPED = [False]  # the last job was stopped (STOP, or by the watchdog) rather 
 PROBLEM = {"now": None}  # {"kind", "message", "when", "incident"} until the page dismisses it
 WATCH = {"slowest": 5.0, "seen": None}  # slowest speed in the running job (mm/s), set at START;
                                         # "seen": what looked wrong at the last check
-BED_DIAG = math.hypot(BED_W, BED_H)
-
-
 def stuck_limit():
     """Longest the board can honestly stay busy on one command: one straight move across the
     whole bed at the job's slowest speed, plus a margin."""
-    return max(45.0, BED_DIAG / max(WATCH["slowest"], 1.0) + 15)
+    return max(65.0, math.hypot(*bed_size()) / max(WATCH["slowest"], 1.0) + 15)
 
 
 def problem(kind, message):
@@ -585,6 +607,7 @@ def status():
                    start_error=START["error"], problem=PROBLEM["now"],
                    done=done if done and time.time() - done["when"] < 600 else None,
                    version=VERSION, fixes=board.get("patched") if info else None,
+                   bed=list(bed_size()),
                    has_design=os.path.exists(JOB_FILE), practice=mode is not False, mode_known=mode is not None)
 
 
@@ -662,7 +685,7 @@ def load_design(name):
     if odd:
         warnings.append("Some lines aren't pure red, blue or black, so they got their own row in step 2. "
                         "Check its settings, or recolour them in your drawing app.")
-    return dict(ops=ops, size=svg_size_mm(JOB_FILE), bbox=drawing_bbox(JOB_FILE), bed=[BED_W, BED_H],
+    return dict(ops=ops, size=svg_size_mm(JOB_FILE), bbox=drawing_bbox(JOB_FILE), bed=list(bed_size()),
                 name=name, warnings=warnings), None, 200
 
 
@@ -718,8 +741,9 @@ def clean_place(body):
         return None, "The Pi didn't get a size and position it could read."
     if not all(math.isfinite(v) for v in (x, y, scale, w, h)) or not 0.02 <= scale <= 50 or w <= 0 or h <= 0:
         return None, "That size doesn't work. Try again."
-    if x < -0.5 or y < -0.5 or x + w > BED_W + 0.5 or y + h > BED_H + 0.5:
-        return None, f"That goes past the edge of the bed ({BED_W} × {BED_H} mm)."
+    bw, bh = bed_size()
+    if x < -0.5 or y < -0.5 or x + w > bw + 0.5 or y + h > bh + 0.5:
+        return None, f"That goes past the edge of the bed ({bw} × {bh} mm)."
     return {"x": max(0.0, x), "y": max(0.0, y), "scale": scale}, None
 
 
