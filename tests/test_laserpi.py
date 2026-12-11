@@ -437,9 +437,10 @@ class HeadlessRaster(unittest.TestCase):
         # 100x100 square with a 40x40 hole in the middle
         n = self._node("M0,0 L100,0 L100,100 L0,100 Z M30,30 L70,30 L70,70 L30,70 Z", fillrule=1)
         img = laserpi_mk._make_raster([n], n.bounds, step_x=1, step_y=1)
+        self.assertEqual(img.mode, "L")
         self.assertEqual(img.size, (100, 100))
-        self.assertEqual(img.getpixel((10, 10)), (0, 0, 0))      # filled ring
-        self.assertEqual(img.getpixel((50, 50)), (255, 255, 255))  # white hole
+        self.assertEqual(img.getpixel((10, 10)), 0)    # filled ring
+        self.assertEqual(img.getpixel((50, 50)), 255)  # white hole
 
     def test_nonzero_opposite_winding_hole(self):
         import laserpi_mk
@@ -447,15 +448,29 @@ class HeadlessRaster(unittest.TestCase):
         # Outer CW, inner CCW -> hole under nonzero rule
         n = self._node("M0,0 L100,0 L100,100 L0,100 Z M30,30 L30,70 L70,70 L70,30 Z", fillrule=0)
         img = laserpi_mk._make_raster([n], n.bounds, step_x=1, step_y=1)
-        self.assertEqual(img.getpixel((10, 10)), (0, 0, 0))
-        self.assertEqual(img.getpixel((50, 50)), (255, 255, 255))
+        self.assertEqual(img.getpixel((10, 10)), 0)
+        self.assertEqual(img.getpixel((50, 50)), 255)
 
     def test_stroke_only_renders(self):
         import laserpi_mk
 
         n = self._node("M0,0 L100,0 L100,100 L0,100 Z", fill=None, stroke="#000000", stroke_width=4)
         img = laserpi_mk._make_raster([n], n.bounds, step_x=1, step_y=1)
-        self.assertEqual(img.getpixel((50, 1)), (0, 0, 0))        # stroked edge
-        self.assertEqual(img.getpixel((50, 50)), (255, 255, 255))  # unfilled center
+        self.assertEqual(img.getpixel((50, 1)), 0)     # stroked edge
+        self.assertEqual(img.getpixel((50, 50)), 255)  # unfilled center
+
+    def test_many_paths_renders_all(self):
+        import laserpi_mk
+
+        # Regression test: SVGs with hundreds/thousands of paths must render quickly
+        # without allocating full-canvas buffers per path.
+        nodes = [
+            self._node(f"M{i*10},0 L{i*10+6},0 L{i*10+6},6 L{i*10},6 Z", fillrule=0)
+            for i in range(100)
+        ]
+        img = laserpi_mk._make_raster(nodes, (0, 0, 1000, 6), step_x=1, step_y=1)
+        self.assertEqual(img.getpixel((3, 3)), 0)
+        self.assertEqual(img.getpixel((8, 3)), 255)
+        self.assertEqual(img.getpixel((993, 3)), 0)
 
 

@@ -350,14 +350,16 @@ def _jobinfo(kernel):
 _MAX_RASTER_PIXELS = 100_000_000
 
 
-def _color_rgba(color):
-    """Return ((r, g, b), alpha) for a visible MeerK40t Color, or None."""
+def _color_gray_alpha(color):
+    """Return (lum_0_255, alpha_0_255) for a visible MeerK40t Color, or None."""
     if color is None or getattr(color, "value", None) is None:
         return None
     alpha = getattr(color, "alpha", 255)
     if alpha is None or alpha <= 0:
         return None
-    return (int(color.red), int(color.green), int(color.blue)), float(alpha) / 255.0
+    lum = int(round(0.299 * int(color.red) + 0.587 * int(color.green) + 0.114 * int(color.blue)))
+    lum = max(0, min(255, lum))
+    return lum, max(0, min(255, int(alpha)))
 
 
 def _signed_area(xs, ys):
@@ -382,8 +384,9 @@ def _make_raster(
     """Headless replacement for MeerK40t's wxPython LaserRender.make_raster.
 
     Renders vector shapes (with even-odd and non-zero fill rules, plus strokes)
-    and embedded images to a Pillow RGB Image on a white background so Raster
-    (black-fill) operations work on a headless Pi without wxPython.
+    and embedded images directly to a Pillow grayscale ("L") Image on a white
+    background using per-node bounding boxes so large or many-path designs stay
+    fast and within a 1 GB Raspberry Pi's RAM.
     """
     if bounds is None:
         return None
@@ -445,7 +448,8 @@ def _make_raster(
     if scale_x < 0:
         matrix.pre_translate(-raster_width, 0)
 
-    arr = np.full((h, w, 3), 255, dtype=np.uint8)
+    canvas = Image.new("L", (w, h), 255)
+    draw = ImageDraw.Draw(canvas)
     avg_scale = 0.5 * (abs(scale_x) + abs(scale_y))
 
     for node in _nodes:
@@ -456,20 +460,34 @@ def _make_raster(
                 continue
             total = Matrix(getattr(node, "matrix", Matrix()))
             total.post_cat(matrix)
+            sw_src, sh_src = src.size
+            corners = [
+                total.point_in_matrix_space((0, 0)),
+                total.point_in_matrix_space((sw_src, 0)),
+                total.point_in_matrix_space((sw_src, sh_src)),
+                total.point_in_matrix_space((0, sh_src)),
+            ]
+            ix0 = max(0, int(math.floor(min(c.x for c in corners))))
+            iy0 = max(0, int(math.floor(min(c.y for c in corners))))
+            ix1 = min(w, int(math.ceil(max(c.x for c in corners))))
+            iy1 = min(h, int(math.ceil(max(c.y for c in corners))))
+            if ix1 <= ix0 or iy1 <= iy0:
+                continue
+            local = Matrix(total)
+            local.post_translate(-ix0, -iy0)
             try:
-                inv = Matrix(total)
+                inv = Matrix(local)
                 inv.inverse()
             except Exception:
                 continue
-            warped = src.convert("RGBA").transform(
-                (w, h),
+            warped = src.convert("LA").transform(
+                (ix1 - ix0, iy1 - iy0),
                 Image.Transform.AFFINE,
                 (inv.a, inv.c, inv.e, inv.b, inv.d, inv.f),
                 resample=Image.Resampling.BILINEAR,
             )
-            warr = np.asarray(warped, dtype=np.float32)
-            alpha = warr[:, :, 3:4] / 255.0
-            arr = (arr.astype(np.float32) * (1.0 - alpha) + warr[:, :, :3] * alpha).astype(np.uint8)
+            wl, wa = warped.split()
+            canvas.paste(wl, (ix0, iy0), wa)
             continue
 
         as_geom = getattr(node, "as_geometry", None)
@@ -480,71 +498,94 @@ def _make_raster(
             continue
         geom = geom.as_transformed(matrix)
         subpaths = []
+        nx0, ny0, nx1, ny1 = w, h, 0, 0
         for sub in geom.as_contiguous():
             pts_c = list(sub.as_equal_interpolated_points(distance=1.5))
             if len(pts_c) >= 2:
-                subpaths.append(([p.real for p in pts_c], [p.imag for p in pts_c]))
+                xs = [p.real for p in pts_c]
+                ys = [p.imag for p in pts_c]
+                subpaths.append((xs, ys))
+                nx0 = min(nx0, int(math.floor(min(xs))) - 1)
+                ny0 = min(ny0, int(math.floor(min(ys))) - 1)
+                nx1 = max(nx1, int(math.ceil(max(xs))) + 2)
+                ny1 = max(ny1, int(math.ceil(max(ys))) + 2)
         if not subpaths:
             continue
+        nx0 = max(0, nx0)
+        ny0 = max(0, ny0)
+        nx1 = min(w, nx1)
+        ny1 = min(h, ny1)
+        if nx1 <= nx0 or ny1 <= ny0:
+            continue
 
-        fill_info = _color_rgba(getattr(node, "fill", None))
+        fill_info = _color_gray_alpha(getattr(node, "fill", None))
         if fill_info is not None:
-            rgb, alpha = fill_info
-            evenodd = getattr(node, "fillrule", 1) == 1
-            acc = np.zeros((h, w), dtype=np.uint8 if evenodd else np.int16)
-            for xs, ys in subpaths:
-                if len(xs) < 3:
-                    continue
-                bx0 = max(0, int(math.floor(min(xs))) - 1)
-                by0 = max(0, int(math.floor(min(ys))) - 1)
-                bx1 = min(w, int(math.ceil(max(xs))) + 2)
-                by1 = min(h, int(math.ceil(max(ys))) + 2)
-                if bx1 <= bx0 or by1 <= by0:
-                    continue
-                sub_img = Image.new("L", (bx1 - bx0, by1 - by0), 0)
-                ImageDraw.Draw(sub_img).polygon(
-                    [(x - bx0, y - by0) for x, y in zip(xs, ys)], fill=1
-                )
-                sub_arr = np.asarray(sub_img, dtype=np.uint8)
-                if evenodd:
-                    acc[by0:by1, bx0:bx1] ^= sub_arr
-                else:
-                    sign = 1 if _signed_area(xs, ys) >= 0 else -1
-                    acc[by0:by1, bx0:bx1] += sign * sub_arr.astype(np.int16)
-            mask = acc != 0
-            if alpha >= 1.0:
-                arr[mask] = rgb
+            lum, alpha = fill_info
+            if len(subpaths) == 1 and alpha >= 255:
+                xs, ys = subpaths[0]
+                if len(xs) >= 3:
+                    draw.polygon(list(zip(xs, ys)), fill=lum)
             else:
-                arr[mask] = (
-                    arr[mask].astype(np.float32) * (1.0 - alpha)
-                    + np.array(rgb, dtype=np.float32) * alpha
-                ).astype(np.uint8)
+                evenodd = getattr(node, "fillrule", 1) == 1
+                nw, nh = nx1 - nx0, ny1 - ny0
+                acc = np.zeros((nh, nw), dtype=np.uint8 if evenodd else np.int16)
+                for xs, ys in subpaths:
+                    if len(xs) < 3:
+                        continue
+                    bx0 = max(nx0, int(math.floor(min(xs))) - 1)
+                    by0 = max(ny0, int(math.floor(min(ys))) - 1)
+                    bx1 = min(nx1, int(math.ceil(max(xs))) + 2)
+                    by1 = min(ny1, int(math.ceil(max(ys))) + 2)
+                    if bx1 <= bx0 or by1 <= by0:
+                        continue
+                    sub_img = Image.new("L", (bx1 - bx0, by1 - by0), 0)
+                    ImageDraw.Draw(sub_img).polygon(
+                        [(x - bx0, y - by0) for x, y in zip(xs, ys)], fill=1
+                    )
+                    sub_arr = np.asarray(sub_img, dtype=np.uint8)
+                    sy0, sy1 = by0 - ny0, by1 - ny0
+                    sx0, sx1 = bx0 - nx0, bx1 - nx0
+                    if evenodd:
+                        acc[sy0:sy1, sx0:sx1] ^= sub_arr
+                    else:
+                        sign = 1 if _signed_area(xs, ys) >= 0 else -1
+                        acc[sy0:sy1, sx0:sx1] += sign * sub_arr.astype(np.int16)
+                mask_arr = (acc != 0).astype(np.uint8)
+                if alpha >= 255:
+                    mask_arr *= 255
+                else:
+                    mask_arr *= alpha
+                canvas.paste(lum, (nx0, ny0), Image.fromarray(mask_arr, mode="L"))
 
-        stroke_info = _color_rgba(getattr(node, "stroke", None))
+        stroke_info = _color_gray_alpha(getattr(node, "stroke", None))
         if stroke_info is not None:
-            rgb, alpha = stroke_info
+            lum, alpha = stroke_info
             raw_sw = getattr(node, "implied_stroke_width", None)
             if raw_sw is None:
                 raw_sw = getattr(node, "stroke_width", 0) or 0
             sw = max(1, int(round(float(raw_sw) * avg_scale)))
-            if alpha >= 1.0:
-                canvas = Image.fromarray(arr)
-                draw = ImageDraw.Draw(canvas)
+            if alpha >= 255:
                 for xs, ys in subpaths:
-                    draw.line(list(zip(xs, ys)), fill=rgb, width=sw, joint="curve")
-                arr = np.asarray(canvas).copy()
+                    draw.line(list(zip(xs, ys)), fill=lum, width=sw, joint="curve")
             else:
-                smask = Image.new("L", (w, h), 0)
-                sdraw = ImageDraw.Draw(smask)
-                for xs, ys in subpaths:
-                    sdraw.line(list(zip(xs, ys)), fill=1, width=sw, joint="curve")
-                m = np.asarray(smask) != 0
-                arr[m] = (
-                    arr[m].astype(np.float32) * (1.0 - alpha)
-                    + np.array(rgb, dtype=np.float32) * alpha
-                ).astype(np.uint8)
+                pad = sw + 2
+                sx0 = max(0, nx0 - pad)
+                sy0 = max(0, ny0 - pad)
+                sx1 = min(w, nx1 + pad)
+                sy1 = min(h, ny1 + pad)
+                if sx1 > sx0 and sy1 > sy0:
+                    smask = Image.new("L", (sx1 - sx0, sy1 - sy0), 0)
+                    sdraw = ImageDraw.Draw(smask)
+                    for xs, ys in subpaths:
+                        sdraw.line(
+                            [(x - sx0, y - sy0) for x, y in zip(xs, ys)],
+                            fill=alpha,
+                            width=sw,
+                            joint="curve",
+                        )
+                    canvas.paste(lum, (sx0, sy0), smask)
 
-    return Image.fromarray(arr, mode="RGB")
+    return canvas
 
 
 def plugin(kernel, lifecycle=None):
