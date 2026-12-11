@@ -473,4 +473,37 @@ class HeadlessRaster(unittest.TestCase):
         self.assertEqual(img.getpixel((8, 3)), 255)
         self.assertEqual(img.getpixel((993, 3)), 0)
 
+    def test_cubic_bbox_matches_reference_and_scales(self):
+        import time
+        import numpy as np
+        import laserpi_mk
+        from meerk40t.core.geomstr import Geomstr
+
+        g = Geomstr()
+        # S-curve, overshoot loop, linear-degenerate cubic, and flat cubic
+        g.cubic(0 + 0j, 10 + 50j, 20 - 40j, 30 + 10j)
+        g.cubic(0 + 0j, -25 + 30j, 55 + 30j, 30 + 0j)
+        g.cubic(0 + 0j, 10 + 10j, 20 + 20j, 30 + 30j)
+        g.cubic(5 + 5j, 5 + 5j, 5 + 5j, 5 + 5j)
+
+        ref = np.array([g._bbox_segment(seg) for seg in g.segments[: g.index]])
+        got = laserpi_mk._bbox_cubics_linear(g, g.segments[: g.index])
+        np.testing.assert_allclose(got, ref, atol=1e-9)
+
+        # 10,000 cubics in one path: MeerK40t's unpatched O(N^2) method allocates
+        # ~3 GB here and OOMs a 1 GB Pi; the patched O(N) method must finish fast.
+        laserpi_mk._patch_geomstr()
+        big = Geomstr()
+        for i in range(10000):
+            x = float(i)
+            big.cubic(x + 0j, x + 0.3 + 5j, x + 0.7 - 5j, x + 1.0 + 0j)
+        t0 = time.monotonic()
+        bb = big.bbox()
+        dt = time.monotonic() - t0
+        self.assertLess(dt, 2.0)
+        self.assertAlmostEqual(bb[0], 0.0, places=5)
+        self.assertAlmostEqual(bb[2], 10000.0, places=5)
+        self.assertLess(bb[1], -1.0)
+        self.assertGreater(bb[3], 1.0)
+
 

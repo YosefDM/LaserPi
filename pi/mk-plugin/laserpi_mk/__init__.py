@@ -588,6 +588,95 @@ def _make_raster(
     return canvas
 
 
+def _cubic_1d_bounds(c0, c1, c2, c3):
+    """Exact O(N) min/max of N 1D cubic Beziers on t in [0, 1]."""
+    import numpy as np
+
+    lo = np.minimum(c0, c3).copy()
+    hi = np.maximum(c0, c3).copy()
+
+    def _apply(idx, t):
+        valid = (t > 0.0) & (t < 1.0) & np.isfinite(t)
+        if not np.any(valid):
+            return
+        i = idx[valid]
+        tv = t[valid]
+        u = 1.0 - tv
+        val = (
+            (u * u * u) * c0[i]
+            + 3.0 * tv * (u * u) * c1[i]
+            + 3.0 * (tv * tv) * u * c2[i]
+            + (tv * tv * tv) * c3[i]
+        )
+        lo[i] = np.minimum(lo[i], val)
+        hi[i] = np.maximum(hi[i], val)
+
+    a = 3.0 * (c3 - 3.0 * c2 + 3.0 * c1 - c0)
+    b = 6.0 * (c0 - 2.0 * c1 + c2)
+    c = 3.0 * (c1 - c0)
+
+    linear = np.abs(a) < 1e-10
+    if np.any(linear):
+        lin_idx = np.flatnonzero(linear)
+        bl = b[lin_idx]
+        cl = c[lin_idx]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            t_lin = np.where(np.abs(bl) > 1e-10, -cl / bl, -1.0)
+        _apply(lin_idx, t_lin)
+
+    quad = ~linear
+    if np.any(quad):
+        q_idx = np.flatnonzero(quad)
+        aq = a[q_idx]
+        bq = b[q_idx]
+        cq = c[q_idx]
+        disc = bq * bq - 4.0 * aq * cq
+        ok = disc >= 0.0
+        if np.any(ok):
+            ok_idx = q_idx[ok]
+            denom = 2.0 * aq[ok]
+            sqrt_d = np.sqrt(disc[ok])
+            with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+                t1 = (-bq[ok] + sqrt_d) / denom
+                t2 = (-bq[ok] - sqrt_d) / denom
+            _apply(ok_idx, t1)
+            _apply(ok_idx, t2)
+
+    return lo, hi
+
+
+def _bbox_cubics_linear(self, cubic_segments):
+    """O(N) replacement for MeerK40t's Geomstr._bbox_cubics_vectorized.
+
+    MeerK40t 0.9.9100 concatenates every cubic's extrema t values into one flat
+    array and broadcasts it against all N cubics (an N x 2N float64 matrix),
+    which OOM-kills a 1 GB Raspberry Pi on Potrace / high-curve SVGs.
+    """
+    import numpy as np
+
+    if len(cubic_segments) == 0:
+        return np.array([]).reshape(0, 4)
+
+    p0 = cubic_segments[:, 0]
+    p1 = cubic_segments[:, 1]
+    p2 = cubic_segments[:, 3]
+    p3 = cubic_segments[:, 4]
+
+    min_x, max_x = _cubic_1d_bounds(p0.real, p1.real, p2.real, p3.real)
+    min_y, max_y = _cubic_1d_bounds(p0.imag, p1.imag, p2.imag, p3.imag)
+    return np.column_stack([min_x, min_y, max_x, max_y])
+
+
+def _patch_geomstr():
+    """Replace MeerK40t's O(N^2) cubic bbox helper with the O(N) version."""
+    from meerk40t.core.geomstr import Geomstr
+
+    if getattr(Geomstr._bbox_cubics_vectorized, "_laserpi_patched", False):
+        return
+    _bbox_cubics_linear._laserpi_patched = True
+    Geomstr._bbox_cubics_vectorized = _bbox_cubics_linear
+
+
 def plugin(kernel, lifecycle=None):
     if lifecycle == "preregister":
         _patch_tcp_server()
@@ -596,6 +685,7 @@ def plugin(kernel, lifecycle=None):
     _patch_tcp_server()
     _patch_lihuiyu()
     _patch_health()
+    _patch_geomstr()
     raster_added = False
     if kernel.root.lookup("render-op/make_raster") is None:
         kernel.root.register("render-op/make_raster", _make_raster)
